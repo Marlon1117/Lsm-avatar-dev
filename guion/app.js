@@ -1,0 +1,667 @@
+/* Memoriza tu guion — app de estudio sin dependencias. Progreso en localStorage. */
+(function () {
+  'use strict';
+  const G = window.GUION;
+  const S = G.slides;
+  const N = S.length;
+  const app = document.getElementById('app');
+  const KEY = 'guion-protocolo-lsm-v1';
+  const DAY = 86400000;
+
+  /* ---------- estado ---------- */
+  const blank = () => ({ cards: {}, best: {}, studied: {}, vlevel: {}, loci: [], date: '', rehearsals: [], log: {}, newPerDay: 10 });
+  let st = load();
+  function load() {
+    try { const raw = localStorage.getItem(KEY); if (raw) return Object.assign(blank(), JSON.parse(raw)); } catch (e) {}
+    return blank();
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
+
+  /* ---------- utilidades ---------- */
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const norm = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9ñ]/g, '');
+  const todayKey = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const secs = t => { const [m, s] = t.split(':').map(Number); return m * 60 + s; };
+  const dur = sl => secs(sl.end) - secs(sl.start);
+  const fmt = sec => { sec = Math.round(sec); const sg = sec < 0 ? '-' : ''; sec = Math.abs(sec); return sg + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
+  function rng(seed) { let x = seed * 9301 + 49297; return () => { x = (x * 9301 + 49297) % 233280; return x / 233280; }; }
+  function shuffle(a, r = Math.random) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+  function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200); }
+  function logActivity() { const k = todayKey(); st.log[k] = (st.log[k] || 0) + 1; save(); }
+  const plain = text => text.replace(/\[[^\]]*\]\s*/g, '').trim();
+
+  // Separa el guion en indicaciones [..], espacios y palabras (con puntuación separada)
+  function tokens(text) {
+    const out = []; const re = /(\[[^\]]*\])|(\s+)|([^\s\[]+)/g; let m;
+    while ((m = re.exec(text))) {
+      if (m[1]) out.push({ t: 'cue', s: m[1] });
+      else if (m[2]) out.push({ t: 'sp', s: ' ' });
+      else {
+        const w = m[3]; const mm = w.match(/^([«"(¿¡]*)(.*?)([».,;:!?")]*)$/);
+        out.push({ t: 'w', pre: mm[1], core: mm[2] || w, post: mm[3] });
+      }
+    }
+    return out;
+  }
+
+  /* ---------- presentación: días restantes ---------- */
+  function daysLeft() {
+    if (!st.date) return null;
+    const d = new Date(st.date + 'T12:00:00'); const now = new Date(); now.setHours(12, 0, 0, 0);
+    return Math.round((d - now) / DAY);
+  }
+
+  /* ---------- repetición espaciada (SM-2 simplificado) ---------- */
+  function card(id) { return st.cards[id] || null; }
+  function rate(id, q) { // q: 0 otra vez, 1 difícil, 2 bien, 3 fácil
+    const c = st.cards[id] || { ef: 2.5, int: 0, reps: 0, due: 0 };
+    const now = Date.now();
+    if (q === 0) { c.reps = 0; c.int = 0; c.due = now + 10 * 60000; c.ef = Math.max(1.3, c.ef - 0.2); }
+    else {
+      c.reps += 1;
+      const qq = q + 2; // 3..5 como en SM-2
+      c.ef = Math.max(1.3, c.ef + (0.1 - (5 - qq) * (0.08 + (5 - qq) * 0.02)));
+      let iv = c.reps === 1 ? (q === 3 ? 2 : 1) : c.reps === 2 ? (q === 1 ? 2 : 3) : Math.round(c.int * c.ef * (q === 1 ? 0.8 : q === 3 ? 1.3 : 1));
+      const dl = daysLeft();
+      if (dl !== null && dl > 0) iv = Math.min(iv, Math.max(1, Math.floor(dl / 2))); // que vuelva antes del examen
+      c.int = Math.max(1, iv);
+      const d = new Date(); d.setHours(4, 0, 0, 0); c.due = d.getTime() + c.int * DAY;
+    }
+    c.last = now; st.cards[id] = c; logActivity(); save();
+  }
+  const isDue = id => { const c = card(id); return c && c.due <= Date.now(); };
+  const allIds = () => [...S.map(s => 's:' + s.n), ...G.nums.map((_, i) => 'n:' + i), ...G.qa.map((_, i) => 'q:' + i), ...G.concepts.map((_, i) => 'c:' + i)];
+  function dueIds() { return allIds().filter(isDue); }
+  function newIds() { return allIds().filter(id => !card(id)); }
+
+  function mastery(n) {
+    const b = st.best[n] || 0; const c = card('s:' + n); const reps = c ? c.reps : 0;
+    if (b >= 85 && reps >= 2) return 4;
+    if (b >= 70 || reps >= 2) return 3;
+    if (b >= 40 || st.studied[n] || reps >= 1) return 2;
+    if (b > 0) return 1;
+    return 0;
+  }
+
+  /* ---------- router ---------- */
+  let cleanup = null;
+  function route() {
+    if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
+    window.speechSynthesis && speechSynthesis.cancel();
+    const h = location.hash.replace(/^#\/?/, '') || '';
+    const [view, arg] = h.split('/');
+    document.querySelectorAll('#nav a').forEach(a => {
+      const v = a.getAttribute('href').replace(/^#\/?/, '').split('/')[0];
+      a.classList.toggle('on', view === 'tarjetas' ? a.getAttribute('href') === '#/tarjetas/' + arg : v === view);
+    });
+    const n = clamp(parseInt(arg, 10) || 1, 1, N);
+    const views = { '': home, repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo, ciencia, ajustes };
+    (views[view] || home)();
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener('hashchange', route);
+
+  function onKey(fn) { const h = e => { if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; fn(e); }; document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h); }
+
+  function slideNav(view, n) {
+    const opts = S.map(s => `<option value="${s.n}" ${s.n === n ? 'selected' : ''}>${s.n}. ${esc(s.title)}</option>`).join('');
+    return `<div class="row" style="margin-bottom:14px">
+      <a class="btn sm" href="#/${view}/${Math.max(1, n - 1)}" ${n === 1 ? 'aria-disabled="true"' : ''}>← Anterior</a>
+      <select id="slsel" style="max-width:420px;flex:1">${opts}</select>
+      <a class="btn sm" href="#/${view}/${Math.min(N, n + 1)}">Siguiente →</a></div>`;
+  }
+  function bindSlideNav(view, n) {
+    const sel = document.getElementById('slsel'); if (sel) sel.onchange = () => location.hash = '#/' + view + '/' + sel.value;
+    cleanup = onKey(e => { if (e.key === 'ArrowLeft' && n > 1) location.hash = '#/' + view + '/' + (n - 1); if (e.key === 'ArrowRight' && n < N) location.hash = '#/' + view + '/' + (n + 1); });
+  }
+  function slideHead(s) {
+    return `<div class="slide-head"><span class="slide-num">${s.n}</span><h2 style="margin:0">${esc(s.title)}</h2>
+      <span class="pill">${s.start} – ${s.end} · ${dur(s)} s</span></div>`;
+  }
+  function methodLinks(n, except) {
+    const m = [['estudiar', 'Estudiar'], ['desvanecer', 'Pistas que se desvanecen'], ['huecos', 'Huecos'], ['recitar', 'Recitar y comparar']];
+    return `<div class="row small">Practicar esta diapositiva con: ${m.filter(x => x[0] !== except).map(x => `<a class="btn sm ghost" href="#/${x[0]}/${n}">${x[1]}</a>`).join('')}</div>`;
+  }
+
+  /* ---------- INICIO ---------- */
+  function home() {
+    const dl = daysLeft(); const due = dueIds().length; const nw = newIds().length;
+    const studied = S.filter(s => mastery(s.n) >= 2).length; const solid = S.filter(s => mastery(s.n) >= 4).length;
+    const streak = (() => { let c = 0; const d = new Date(); for (;;) { const k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); if (st.log[k]) { c++; d.setDate(d.getDate() - 1); } else break; } return c; })();
+    let plan;
+    if (dl === null) plan = 'Indica la fecha de tu presentación y la app ajustará los intervalos de repaso para que todo llegue fresco ese día.';
+    else if (dl < 0) plan = 'La fecha ya pasó. Cámbiala si tienes otra presentación.';
+    else if (dl <= 1) plan = '<b>Último día:</b> no metas material nuevo. Haz el <a href="#/repaso">repaso del día</a>, un <a href="#/ensayo">ensayo completo cronometrado</a> y duerme bien: el sueño consolida lo aprendido.';
+    else if (dl <= 4) plan = `<b>Faltan ${dl} días:</b> prioriza recuperar sin mirar. Cada día: repaso del día, 2 ensayos completos (uno «a ciegas») y las preguntas del comité.`;
+    else plan = `<b>Faltan ${dl} días:</b> estudia unas ${Math.ceil(N / Math.max(1, dl - 3))} diapositivas nuevas por día (comprender → pistas → recitar) y haz el repaso del día. Deja los últimos 3 días para ensayos completos.`;
+    const methods = [
+      ['repaso', 'Repaso del día', 'Repetición espaciada + práctica de recuperación, mezclando diapositivas, cifras y preguntas.', 'Evidencia alta'],
+      ['estudiar/1', 'Estudiar por bloques', 'Una diapositiva a la vez: primero la idea clave, luego el texto. Comprender antes de memorizar.', 'Evidencia alta'],
+      ['desvanecer/1', 'Pistas que se desvanecen', 'El texto pierde palabras en 7 niveles hasta que lo dices solo con el título.', 'Evidencia moderada'],
+      ['huecos/1', 'Completar huecos', 'Escribe las cifras y términos clave que faltan. Recuperación con retroalimentación.', 'Evidencia alta'],
+      ['recitar/1', 'Recitar y comparar', 'Dilo en voz alta con el micrófono; la app marca lo que omitiste.', 'Evidencia alta'],
+      ['orden', 'Orden de diapositivas', 'Reconstruye la secuencia y practica las transiciones.', 'Evidencia alta'],
+      ['palacio', 'Palacio de la memoria', 'Coloca cada diapositiva en un lugar de un recorrido que conoces.', 'Evidencia alta (meta-análisis)'],
+      ['tarjetas/cifras', 'Cifras clave', `${G.nums.length} tarjetas con los números que no puedes equivocar.`, 'Evidencia alta'],
+      ['tarjetas/comite', 'Simulacro del comité', `${G.qa.length} preguntas probables y ${G.concepts.length} conceptos técnicos.`, 'Evidencia alta'],
+      ['ensayo', 'Ensayo cronometrado', 'La presentación completa contra el reloj, diapositiva por diapositiva.', 'Práctica en condiciones reales'],
+    ];
+    app.innerHTML = `
+    <div class="card" style="background:linear-gradient(135deg,var(--pri-soft),var(--card))">
+      <h1>Tu guion, de memoria y a tiempo</h1>
+      <p class="muted" style="margin-top:-4px">Hacia la interpretación continua de la LSM mediante un enfoque de bajo costo computacional · 25 diapositivas · 15 minutos</p>
+      <div class="row" style="margin:12px 0">
+        <label class="small" for="pdate"><b>Fecha de la presentación</b></label>
+        <input type="date" id="pdate" value="${esc(st.date)}" style="max-width:190px">
+        ${dl !== null && dl >= 0 ? `<span class="pill ${dl <= 2 ? 'bad' : dl <= 6 ? 'warn' : 'ok'}">${dl === 0 ? '¡Es hoy!' : 'Faltan ' + dl + ' día' + (dl === 1 ? '' : 's')}</span>` : ''}
+      </div>
+      <p style="margin:0">${plan}</p>
+    </div>
+    <div class="grid g3">
+      <a class="card method" href="#/repaso" style="border-color:var(--pri)"><span class="muted small">Para hoy</span><span class="score">${due}</span><span>tarjetas por repasar · ${nw} nuevas disponibles</span><span class="btn pri sm" style="align-self:flex-start;margin-top:6px">Empezar repaso →</span></a>
+      <div class="card"><span class="muted small">Diapositivas</span><div class="score">${solid}<span class="muted" style="font-size:1.1rem"> / ${N} dominadas</span></div><span class="small muted">${studied} ya trabajadas · racha de ${streak} día${streak === 1 ? '' : 's'}</span></div>
+      <div class="card"><span class="muted small">Último ensayo</span>${st.rehearsals.length ? (() => { const r = st.rehearsals[st.rehearsals.length - 1]; return `<div class="score">${fmt(r.total)}</div><span class="small muted">${r.mode === 'ciegas' ? 'a ciegas' : 'con títulos'} · ${new Date(r.at).toLocaleDateString('es-MX')} · objetivo ${fmt(r.target)}</span>`; })() : '<p class="muted">Aún no hay ensayos. <a href="#/ensayo">Haz el primero</a>.</p>'}</div>
+    </div>
+    <div class="card">
+      <div class="row"><h3 style="margin:0">Mapa de dominio</h3><span class="spacer"></span>
+        <span class="small muted"><span class="pill bad">débil</span> <span class="pill warn">en progreso</span> <span class="pill">casi</span> <span class="pill ok">dominada</span></span></div>
+      <p class="small muted">Toca una diapositiva para estudiarla. El color combina tu mejor resultado al recitar y los repasos espaciados.</p>
+      <div class="mastery">${S.map(s => `<a class="m${mastery(s.n)}" href="#/estudiar/${s.n}" title="${esc(s.title)}">${s.n}</a>`).join('')}</div>
+    </div>
+    <h2 style="margin-top:26px">Métodos</h2>
+    <p class="muted" style="margin-top:-6px">Cada uno se apoya en investigación sobre memoria y aprendizaje. <a href="#/ciencia">Ver la evidencia y cómo combinarlos</a>.</p>
+    <div class="grid g3">${methods.map(m => `<a class="card method" href="#/${m[0]}"><h3 style="margin:0">${m[1]}</h3><span class="small muted">${m[2]}</span><span class="ev"><span class="pill ${m[3].startsWith('Evidencia alta') ? 'ok' : 'warn'}">${m[3]}</span></span></a>`).join('')}</div>
+    <p class="small muted" style="margin-top:20px">Tu progreso se guarda solo en este navegador. <a href="#/ajustes">Exportar, importar o reiniciar</a>.</p>`;
+    document.getElementById('pdate').onchange = e => { st.date = e.target.value; save(); home(); };
+  }
+
+  /* ---------- ESTUDIAR ---------- */
+  function renderScript(text) {
+    return tokens(text).map(t => t.t === 'cue' ? `<span class="cue">${esc(t.s)}</span>` : t.t === 'sp' ? ' ' : esc(t.pre + t.core + t.post)).join('');
+  }
+  function speak(text, btn) {
+    if (!('speechSynthesis' in window)) { toast('Tu navegador no puede leer en voz alta.'); return; }
+    if (speechSynthesis.speaking) { speechSynthesis.cancel(); btn.textContent = '🔊 Escuchar'; return; }
+    const u = new SpeechSynthesisUtterance(plain(text)); u.lang = 'es-MX'; u.rate = 0.95;
+    const v = speechSynthesis.getVoices().find(v => /es[-_]MX/i.test(v.lang)) || speechSynthesis.getVoices().find(v => /^es/i.test(v.lang)); if (v) u.voice = v;
+    u.onend = () => btn.textContent = '🔊 Escuchar'; btn.textContent = '■ Detener'; speechSynthesis.speak(u);
+  }
+  function estudiar(n) {
+    const s = S[n - 1]; const words = plain(s.text).split(/\s+/).length;
+    app.innerHTML = `${slideNav('estudiar', n)}
+    <div class="card">${slideHead(s)}
+      <p class="small muted" style="margin:.4em 0 0">${words} palabras · ≈${Math.round(words / (dur(s) / 60))} palabras por minuto para caber en el tiempo</p>
+      <div class="idea"><b>Idea clave</b> — ${esc(s.idea)}</div>
+      <details id="det" ${st.studied[n] ? 'open' : ''}><summary class="small" style="cursor:pointer;margin:6px 0">Antes de abrir el texto, di en voz alta cómo explicarías esta idea. Luego despliégalo.</summary>
+        <div class="script" style="margin-top:10px">${renderScript(s.text)}</div></details>
+      <div class="row" style="margin-top:16px">
+        <button class="btn" id="tts">🔊 Escuchar</button>
+        <button class="btn pri" id="ok">${st.studied[n] ? '✓ Entendida' : 'Ya la entendí'}</button>
+        <span class="spacer"></span>
+        ${n > 1 ? `<span class="small muted">Viene de: ${esc(S[n - 2].title)}</span>` : ''}
+      </div>
+    </div>
+    <div class="card small">
+      <b>Cómo estudiarla (≈5 min):</b> 1) Lee la idea clave y explícala con tus palabras. 2) Lee el texto en voz alta dos veces, fijándote en la estructura (¿cuántas partes tiene? ¿qué señalas en la pantalla?). 3) Pásala a <a href="#/desvanecer/${n}">Pistas que se desvanecen</a> y sube de nivel hasta decirla solo con el título. 4) Termina con <a href="#/recitar/${n}">Recitar y comparar</a>.
+    </div>
+    ${methodLinks(n, 'estudiar')}`;
+    bindSlideNav('estudiar', n);
+    document.getElementById('tts').onclick = e => speak(s.text, e.target);
+    document.getElementById('ok').onclick = () => { st.studied[n] = true; if (!card('s:' + n)) rate('s:' + n, 1); save(); toast('Diapositiva añadida al repaso espaciado'); estudiar(n); };
+  }
+
+  /* ---------- PISTAS QUE SE DESVANECEN ---------- */
+  const LV = [
+    ['0', 'Texto completo', 0], ['1', '25 % oculto', .25], ['2', '50 % oculto', .5], ['3', '75 % oculto', .75],
+    ['4', 'Solo iniciales', 1], ['5', 'Solo idea clave', 2], ['6', 'A ciegas', 3]];
+  function desvanecer(n) {
+    const s = S[n - 1]; let lv = st.vlevel[n] || 0; let noLetter = false;
+    const toks = tokens(s.text); const wIdx = toks.map((t, i) => t.t === 'w' ? i : -1).filter(i => i >= 0);
+    const order = shuffle(wIdx, rng(n * 7 + 3)); // orden fijo: lo oculto en un nivel sigue oculto en el siguiente
+    const rank = {}; order.forEach((i, k) => rank[i] = k);
+    function draw() {
+      const frac = LV[lv][2];
+      let body;
+      if (frac <= 1) {
+        const cut = Math.round(order.length * frac);
+        body = toks.map((t, i) => {
+          if (t.t === 'cue') return `<span class="cue">${esc(t.s)}</span>`;
+          if (t.t === 'sp') return ' ';
+          if (rank[i] < cut) {
+            const fl = !noLetter && t.core.length > 0;
+            return esc(t.pre) + `<span class="w-hid ${fl ? 'fl' : ''}" data-w="${esc(t.core)}" style="min-width:${Math.max(1.2, t.core.length * .55)}em">${fl ? esc(t.core[0]) : esc(t.core)}</span>` + esc(t.post);
+          }
+          return esc(t.pre + t.core + t.post);
+        }).join('');
+        body = `<div class="script">${body}</div>`;
+      } else if (frac === 2) body = `<div class="idea"><b>Idea clave</b> — ${esc(s.idea)}</div><p class="muted">Recita el guion completo apoyándote solo en la idea clave.</p>`;
+      else body = `<p class="script muted" style="text-align:center;padding:30px 0">Recita la diapositiva ${n} completa solo con el título.<br><span class="small">Cuando termines, pulsa «Ver texto» para revisar.</span></p>`;
+      document.getElementById('vbody').innerHTML = body;
+      document.querySelectorAll('#lvls button').forEach(b => b.classList.toggle('on', +b.dataset.l === lv));
+      document.querySelectorAll('.w-hid').forEach(el => el.onclick = () => { el.className = 'w-rev'; el.textContent = el.dataset.w; el.style.minWidth = ''; });
+    }
+    app.innerHTML = `${slideNav('desvanecer', n)}
+    <div class="card">${slideHead(s)}
+      <p class="small muted">Recita en voz alta. Toca una palabra oculta solo si te atoras. Si dices todo sin tocar nada, sube un nivel; si tocas más de 3, repite el nivel. <span class="kbd">↑</span>/<span class="kbd">↓</span> cambian de nivel.</p>
+      <div class="levels" id="lvls">${LV.map(l => `<button data-l="${l[0]}">${l[0]} · ${l[1]}</button>`).join('')}</div>
+      <label class="small row" style="margin-top:8px"><input type="checkbox" id="nol" style="width:auto"> Huecos sin inicial (más difícil)</label>
+      <div id="vbody" style="margin-top:14px"></div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn" id="redo">↺ Volver a ocultar</button>
+        <button class="btn" id="show">Ver texto</button>
+        <span class="spacer"></span>
+        <button class="btn pri" id="up">Lo dije sin pistas · subir nivel ↑</button>
+      </div>
+    </div>${methodLinks(n, 'desvanecer')}`;
+    bindSlideNav('desvanecer', n);
+    const prev = cleanup;
+    const setLv = v => { lv = clamp(v, 0, 6); st.vlevel[n] = lv; save(); draw(); };
+    const k = onKey(e => { if (e.key === 'ArrowUp') { e.preventDefault(); setLv(lv + 1); } if (e.key === 'ArrowDown') { e.preventDefault(); setLv(lv - 1); } });
+    cleanup = () => { prev && prev(); k(); };
+    document.querySelectorAll('#lvls button').forEach(b => b.onclick = () => setLv(+b.dataset.l));
+    document.getElementById('nol').onchange = e => { noLetter = e.target.checked; draw(); };
+    document.getElementById('redo').onclick = draw;
+    document.getElementById('show').onclick = () => { document.getElementById('vbody').innerHTML = `<div class="script">${renderScript(s.text)}</div>`; };
+    document.getElementById('up').onclick = () => {
+      logActivity();
+      if (lv === 6) { rate('s:' + n, 2); st.studied[n] = true; save(); toast('¡Nivel máximo! Pasa a «Recitar y comparar».'); return; }
+      setLv(lv + 1); toast('Nivel ' + lv + ': ' + LV[lv][1]);
+    };
+    draw();
+  }
+
+  /* ---------- HUECOS ---------- */
+  const STOP = new Set('para porque donde cuando entre sobre desde hasta tiene tienen puede pueden estos estas otros otras todos todas ellos ellas mismo misma cómo como siguiente después además también enseguida ahora entonces'.split(' '));
+  function clozeTargets(s) {
+    const toks = tokens(s.text); const cand = [];
+    toks.forEach((t, i) => {
+      if (t.t !== 'w') return; const c = t.core; const nc = norm(c);
+      if (!nc) return;
+      const isNum = /\d/.test(c); const isCap = /^[A-ZÁÉÍÓÚÑ]{2,}/.test(c) || (/^[A-ZÁÉÍÓÚÑ]/.test(c) && i > 2 && toks[i - 2] && toks[i - 2].t === 'w' && !/[.?!:]$/.test(toks[i - 2].post));
+      const long = nc.length >= 8 && !STOP.has(c.toLowerCase());
+      if (isNum || isCap || long) cand.push({ i, pri: isNum ? 0 : isCap ? 1 : 2 });
+    });
+    const words = toks.filter(t => t.t === 'w').length; const max = Math.max(6, Math.round(words * 0.22));
+    const r = rng(s.n * 13 + 1);
+    const pick = shuffle(cand, r).sort((a, b) => a.pri - b.pri).slice(0, max).map(x => x.i);
+    return { toks, set: new Set(pick) };
+  }
+  function huecos(n) {
+    const s = S[n - 1]; const { toks, set } = clozeTargets(s);
+    const html = toks.map((t, i) => {
+      if (t.t === 'cue') return `<span class="cue">${esc(t.s)}</span>`;
+      if (t.t === 'sp') return ' ';
+      if (set.has(i)) return esc(t.pre) + `<input class="cloze" data-a="${esc(t.core)}" size="${Math.max(3, t.core.length)}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="hueco">` + esc(t.post);
+      return esc(t.pre + t.core + t.post);
+    }).join('');
+    app.innerHTML = `${slideNav('huecos', n)}
+    <div class="card">${slideHead(s)}
+      <p class="small muted">Escribe lo que falta (cifras, nombres y términos clave). No importan acentos ni mayúsculas. <span class="kbd">Enter</span> pasa al siguiente hueco.</p>
+      <div class="script" style="margin-top:12px">${html}</div>
+      <div class="row" style="margin-top:16px"><button class="btn pri" id="chk">Revisar</button><button class="btn" id="sol">Ver respuestas</button><button class="btn" id="clr">Reiniciar</button><span class="spacer"></span><span id="res"></span></div>
+    </div>${methodLinks(n, 'huecos')}`;
+    bindSlideNav('huecos', n);
+    const ins = [...document.querySelectorAll('input.cloze')];
+    ins.forEach((el, k) => el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); (ins[k + 1] || document.getElementById('chk')).focus(); } }));
+    if (ins[0]) ins[0].focus();
+    document.getElementById('chk').onclick = () => {
+      let ok = 0; ins.forEach(el => { const good = norm(el.value) === norm(el.dataset.a); el.classList.toggle('ok', good); el.classList.toggle('bad', !good); if (good) ok++; });
+      const pct = Math.round(ok / ins.length * 100);
+      document.getElementById('res').innerHTML = `<b>${ok}/${ins.length}</b> (${pct} %)`;
+      rate('s:' + n, pct >= 95 ? 3 : pct >= 80 ? 2 : pct >= 55 ? 1 : 0);
+      toast(pct >= 80 ? '¡Muy bien! Repaso programado.' : 'Revisa los rojos y vuelve a intentarlo.');
+    };
+    document.getElementById('sol').onclick = () => ins.forEach(el => { if (!el.classList.contains('ok')) { el.value = el.dataset.a; el.classList.add('bad'); } });
+    document.getElementById('clr').onclick = () => huecos(n);
+  }
+
+  /* ---------- RECITAR Y COMPARAR ---------- */
+  function compare(refText, said) {
+    const rt = plain(refText).split(/\s+/).filter(Boolean);
+    const rn = rt.map(norm); const sn = said.split(/\s+/).map(norm).filter(Boolean);
+    const R = rn.length, H = sn.length;
+    const dp = Array.from({ length: R + 1 }, () => new Uint16Array(H + 1));
+    for (let i = R - 1; i >= 0; i--) for (let j = H - 1; j >= 0; j--) dp[i][j] = (rn[i] && rn[i] === sn[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    const hit = new Array(R).fill(false); let i = 0, j = 0;
+    while (i < R && j < H) { if (rn[i] && rn[i] === sn[j]) { hit[i] = true; i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++; }
+    rn.forEach((w, k) => { if (!w) hit[k] = true; });
+    const score = Math.round(hit.filter(Boolean).length / R * 100);
+    const html = rt.map((w, k) => `<span class="${hit[k] ? 'hit' : 'miss'}">${esc(w)}</span>`).join(' ');
+    return { score, html, missed: rt.filter((_, k) => !hit[k]).length };
+  }
+  function recitar(n) {
+    const s = S[n - 1];
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    app.innerHTML = `${slideNav('recitar', n)}
+    <div class="card">${slideHead(s)}
+      <p class="small muted">Recita la diapositiva <b>sin mirar el texto</b>. ${SR ? 'Pulsa el micrófono y habla; la transcripción aparece abajo (puedes corregirla).' : 'Tu navegador no tiene reconocimiento de voz (usa Chrome o Edge); escribe lo que recuerdas.'} Después compara.</p>
+      <details class="small"><summary style="cursor:pointer">¿Necesitas una pista? Ver la idea clave</summary><div class="idea">${esc(s.idea)}</div></details>
+      <div class="row" style="margin:14px 0">
+        ${SR ? '<button class="mic" id="mic" title="Grabar" aria-label="Grabar">🎙</button>' : ''}
+        <div style="flex:1"><div class="small muted" id="rtime">Objetivo: ${dur(s)} s</div></div>
+      </div>
+      <div id="live" class="live small" style="${SR ? '' : 'display:none'}"><i>La transcripción en vivo aparece aquí…</i></div>
+      <textarea id="said" placeholder="Lo que dijiste (transcrito o escrito)…" style="margin-top:10px"></textarea>
+      <div class="row" style="margin-top:12px"><button class="btn pri" id="cmp">Comparar con el guion</button><button class="btn" id="clr">Borrar</button></div>
+    </div>
+    <div id="out"></div>${methodLinks(n, 'recitar')}`;
+    bindSlideNav('recitar', n);
+    const ta = document.getElementById('said'); const live = document.getElementById('live');
+    let rec = null, recording = false, t0 = 0, tick = null, finalText = '';
+    const stop = () => { recording = false; if (rec) try { rec.stop(); } catch (e) {} clearInterval(tick); const m = document.getElementById('mic'); if (m) { m.classList.remove('rec'); m.textContent = '🎙'; } };
+    const prev = cleanup; cleanup = () => { prev && prev(); stop(); };
+    if (SR) {
+      document.getElementById('mic').onclick = () => {
+        if (recording) { stop(); return; }
+        finalText = ta.value ? ta.value + ' ' : '';
+        rec = new SR(); rec.lang = 'es-MX'; rec.continuous = true; rec.interimResults = true;
+        rec.onresult = e => {
+          let interim = '';
+          for (let i = e.resultIndex; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) finalText += r[0].transcript + ' '; else interim += r[0].transcript; }
+          ta.value = finalText.trim(); live.innerHTML = esc(finalText) + '<i>' + esc(interim) + '</i>';
+        };
+        rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { toast('Permite el micrófono para grabar.'); stop(); } };
+        rec.onend = () => { if (recording) try { rec.start(); } catch (e) {} }; // Chrome corta tras silencios
+        try { rec.start(); } catch (e) { toast('No se pudo iniciar el micrófono.'); return; }
+        recording = true; t0 = Date.now(); const m = document.getElementById('mic'); m.classList.add('rec'); m.textContent = '■';
+        tick = setInterval(() => { const el = (Date.now() - t0) / 1000; document.getElementById('rtime').innerHTML = `Tiempo: <b>${fmt(el)}</b> · objetivo ${dur(s)} s ${el > dur(s) ? '<span class="pill bad">te pasaste</span>' : ''}`; }, 250);
+      };
+    }
+    document.getElementById('clr').onclick = () => { ta.value = ''; finalText = ''; live.innerHTML = '<i>La transcripción en vivo aparece aquí…</i>'; };
+    document.getElementById('cmp').onclick = () => {
+      stop();
+      if (!ta.value.trim()) { toast('Primero recita o escribe la diapositiva.'); return; }
+      const r = compare(s.text, ta.value); st.best[n] = Math.max(st.best[n] || 0, r.score); logActivity(); save();
+      const sug = r.score >= 92 ? 3 : r.score >= 78 ? 2 : r.score >= 55 ? 1 : 0;
+      document.getElementById('out').innerHTML = `<div class="card">
+        <div class="row"><span class="score" style="color:var(--${r.score >= 78 ? 'ok' : r.score >= 55 ? 'warn' : 'bad'})">${r.score} %</span>
+        <span class="muted">de las palabras del guion aparecen, en orden, en lo que dijiste · ${r.missed} faltantes · mejor marca: ${st.best[n]} %</span></div>
+        <p class="small muted">En <span style="color:var(--ok)">verde</span> lo que dijiste; <span style="color:var(--bad)">subrayado en rojo</span> lo que omitiste o cambiaste. No necesitas el 100 %: lo importante es que las ideas, cifras y el orden estén. El reconocimiento de voz a veces escribe números con letras.</p>
+        <div class="script cmp" style="font-size:1.05rem">${r.html}</div>
+        <h3 style="margin-top:16px">¿Qué tan bien la recordaste?</h3>${rateButtons(sug)}</div>`;
+      bindRate(q => { rate('s:' + n, q); toast('Repaso programado'); if (n < N) setTimeout(() => location.hash = '#/recitar/' + (n + 1), 500); });
+      document.getElementById('out').scrollIntoView({ behavior: 'smooth' });
+    };
+  }
+
+  function rateButtons(sug) {
+    const L = [['Otra vez', '<10 min'], ['Difícil', ''], ['Bien', ''], ['Fácil', '']];
+    return `<div class="rate">${L.map((l, i) => `<button class="r${i}" data-q="${i}" ${sug === i ? 'style="outline:3px solid var(--pri);outline-offset:1px"' : ''}>${l[0]}<small>${['me atoré mucho', 'con esfuerzo', 'casi completo', 'sin dudar'][i]}</small></button>`).join('')}</div>${sug !== undefined ? '<p class="small muted">Sugerencia marcada según tu resultado. <span class="kbd">1</span>–<span class="kbd">4</span> también califican.</p>' : '<p class="small muted"><span class="kbd">1</span>–<span class="kbd">4</span> también califican.</p>'}`;
+  }
+  let rateKeyOff = null;
+  function bindRate(fn) {
+    document.querySelectorAll('.rate button').forEach(b => b.onclick = () => fn(+b.dataset.q));
+    if (rateKeyOff) rateKeyOff();
+    const off = onKey(e => { if (/^[1-4]$/.test(e.key) && document.querySelector('.rate')) { fn(+e.key - 1); } });
+    rateKeyOff = off; const prev = cleanup; cleanup = () => { prev && prev(); off(); rateKeyOff = null; };
+  }
+
+  /* ---------- tarjeta genérica ---------- */
+  function cardContent(id) {
+    const [k, v] = id.split(':'); const i = +v;
+    if (k === 's') { const s = S[i - 1]; return { kind: 'Diapositiva', q: `<div class="slide-head"><span class="slide-num">${s.n}</span><span>${esc(s.title)}</span></div><p class="small muted" style="margin-top:10px">Recítala completa en voz alta, sin mirar (${dur(s)} s). Luego muestra el guion y califícate con honestidad.</p>`, a: `<div class="idea"><b>Idea clave</b> — ${esc(s.idea)}</div><div class="script" style="font-size:1.02rem">${renderScript(s.text)}</div><p class="small"><a href="#/recitar/${s.n}">Recitar con micrófono</a> · <a href="#/desvanecer/${s.n}">Practicar con pistas</a></p>` }; }
+    if (k === 'n') { const x = G.nums[i]; return { kind: 'Cifra clave', q: esc(x[0]) + (x[2] ? ` <span class="pill">diap. ${x[2]}</span>` : ''), a: `<b>${esc(x[1])}</b>` }; }
+    if (k === 'q') { const x = G.qa[i]; return { kind: 'Pregunta del comité', q: esc(x[0]) + '<p class="small muted">Respóndela en voz alta en una o dos frases y regresa a la idea central.</p>', a: esc(x[1]) }; }
+    const x = G.concepts[i]; return { kind: 'Concepto · ' + x[0], q: `¿Qué es <b>${esc(x[1])}</b> y cómo se relaciona con tu trabajo?`, a: `<p><b>Qué es:</b> ${esc(x[2])}</p><p style="margin-bottom:0"><b>En tu trabajo:</b> ${esc(x[3])}</p>` };
+  }
+  function flashSession(container, queue, title, onDone) {
+    let idx = 0; let shown = false; let stats = [0, 0, 0, 0];
+    function draw() {
+      if (idx >= queue.length) { onDone(stats); return; }
+      const id = queue[idx]; const c = cardContent(id);
+      container.innerHTML = `<div class="row small muted"><span>${title}</span><span class="spacer"></span><span>${idx + 1} / ${queue.length}</span></div>
+        <div class="bar" style="margin:6px 0 14px"><i style="width:${idx / queue.length * 100}%"></i></div>
+        <div class="card flash"><span class="pill" style="align-self:flex-start;margin-bottom:10px">${esc(c.kind)}</span><div class="q">${c.q}</div>
+        ${shown ? `<div class="a">${c.a}</div>` : ''}</div>
+        ${shown ? rateButtons() : `<button class="btn pri" id="flip" style="width:100%;justify-content:center;padding:13px">Mostrar respuesta <span class="kbd" style="margin-left:6px;color:inherit">Espacio</span></button>`}`;
+      if (shown) bindRate(q => { rate(id, q); stats[q]++; if (q === 0) queue.push(id); idx++; shown = false; draw(); });
+      else document.getElementById('flip').onclick = () => { shown = true; draw(); };
+    }
+    const off = onKey(e => { if (e.key === ' ' && !shown && document.getElementById('flip')) { e.preventDefault(); shown = true; draw(); } });
+    const prev = cleanup; cleanup = () => { prev && prev(); off(); };
+    draw();
+  }
+  function doneCard(stats, again) {
+    const tot = stats.reduce((a, b) => a + b, 0);
+    return `<div class="card" style="text-align:center"><h2>¡Sesión terminada!</h2><p>${tot} respuestas · ${stats[3]} fáciles, ${stats[2]} bien, ${stats[1]} difíciles, ${stats[0]} otra vez.</p>
+      <p class="muted">Las tarjetas volverán cuando estén a punto de olvidarse. Lo ideal es repasar un poco cada día.</p>
+      <div class="row" style="justify-content:center"><a class="btn pri" href="#/">Volver al inicio</a>${again || ''}</div></div>`;
+  }
+
+  /* ---------- REPASO DEL DÍA ---------- */
+  function repaso() {
+    const due = dueIds(); const nw = newIds();
+    // nuevas: primero las diapositivas en orden, luego cifras y preguntas
+    const newSlides = nw.filter(x => x[0] === 's').sort((a, b) => +a.slice(2) - +b.slice(2));
+    const newOther = shuffle(nw.filter(x => x[0] !== 's'));
+    const limit = st.newPerDay;
+    app.innerHTML = `<h1>Repaso del día</h1>
+    <p class="muted" style="margin-top:-6px">Mezcla tarjetas vencidas con algunas nuevas. Recuperar de memoria (y no releer) es lo que fortalece el recuerdo; los intervalos crecen cada vez que aciertas.</p>
+    <div class="card"><div class="row">
+      <div><div class="score">${due.length}</div><span class="small muted">vencidas hoy</span></div>
+      <div style="margin-left:24px"><div class="score">${Math.min(limit, nw.length)}</div><span class="small muted">nuevas (de ${nw.length})</span></div>
+      <span class="spacer"></span>
+      <label class="small">Nuevas por sesión <select id="npd" style="width:auto">${[0, 5, 10, 15, 20, 30].map(v => `<option ${v === limit ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <button class="btn pri" id="go">Empezar</button></div></div>
+    <div id="fs"></div>`;
+    document.getElementById('npd').onchange = e => { st.newPerDay = +e.target.value; save(); repaso(); };
+    document.getElementById('go').onclick = () => {
+      const nwPick = [...newSlides.slice(0, Math.ceil(limit / 2)), ...newOther].slice(0, limit);
+      const q = shuffle([...due, ...nwPick]);
+      if (!q.length) { document.getElementById('fs').innerHTML = '<div class="card">No hay nada pendiente. ¡Vas al día! Puedes hacer un <a href="#/ensayo">ensayo completo</a> o subir las nuevas por sesión.</div>'; return; }
+      app.querySelector('.card').style.display = 'none';
+      flashSession(document.getElementById('fs'), q, 'Repaso del día', stats => document.getElementById('fs').innerHTML = doneCard(stats));
+    };
+  }
+
+  /* ---------- TARJETAS (cifras / comité) ---------- */
+  function tarjetas(deck) {
+    const isC = deck !== 'comite';
+    const ids = isC ? G.nums.map((_, i) => 'n:' + i) : [...G.qa.map((_, i) => 'q:' + i), ...G.concepts.map((_, i) => 'c:' + i)];
+    const due = ids.filter(isDue), nw = ids.filter(id => !card(id));
+    app.innerHTML = `<h1>${isC ? 'Cifras clave' : 'Simulacro del comité'}</h1>
+    <p class="muted" style="margin-top:-6px">${isC ? 'Los números son lo primero que delata un guion mal memorizado. Di la respuesta en voz alta antes de voltear la tarjeta.' : 'Contesta en voz alta como si estuvieras frente al comité: una o dos frases y de vuelta a la idea central.'}</p>
+    <div class="card row">
+      <span><b>${ids.length}</b> tarjetas · <b>${due.length}</b> vencidas · <b>${nw.length}</b> sin ver</span><span class="spacer"></span>
+      ${!isC ? `<select id="sub" style="width:auto"><option value="all">Preguntas y conceptos</option><option value="q">Solo preguntas (${G.qa.length})</option><option value="c">Solo conceptos (${G.concepts.length})</option></select>` : ''}
+      <button class="btn" id="all">Todas (orden aleatorio)</button><button class="btn pri" id="pend">Vencidas + nuevas</button></div>
+    <div id="fs"></div>
+    <details class="card"><summary style="cursor:pointer"><b>Ver la lista completa</b></summary>
+      <table style="margin-top:10px"><tbody>${ids.map(id => { const c = cardContent(id); return `<tr><td style="width:45%">${c.q.replace(/<p[\s\S]*<\/p>/, '')}</td><td>${c.a}</td></tr>`; }).join('')}</tbody></table></details>`;
+    const sel = () => { const v = document.getElementById('sub') ? document.getElementById('sub').value : 'all'; return id => v === 'all' || id[0] === v || isC; };
+    const start = list => { if (!list.length) { toast('No hay tarjetas pendientes en este mazo.'); return; } app.querySelector('.card.row').style.display = 'none'; flashSession(document.getElementById('fs'), list, isC ? 'Cifras' : 'Comité', stats => document.getElementById('fs').innerHTML = doneCard(stats, `<a class="btn" href="#/tarjetas/${deck}" onclick="setTimeout(()=>location.reload(),0)">Otra ronda</a>`)); };
+    document.getElementById('all').onclick = () => start(shuffle(ids.filter(sel())));
+    document.getElementById('pend').onclick = () => start(shuffle([...due, ...nw].filter(sel())));
+  }
+
+  /* ---------- ORDEN ---------- */
+  function orden() {
+    app.innerHTML = `<h1>Orden de diapositivas</h1>
+    <p class="muted" style="margin-top:-6px">Saber qué sigue evita los silencios. Practica la secuencia completa y las transiciones.</p>
+    <div class="row" style="margin-bottom:14px"><button class="btn pri" id="g1">Reconstruir la secuencia</button><button class="btn" id="g2">¿Qué sigue?</button><button class="btn" id="g3">Ver la secuencia</button></div>
+    <div id="og"></div>`;
+    const og = document.getElementById('og');
+    const seq = () => {
+      let next = 1, errs = 0; const t0 = Date.now(); const items = shuffle(S);
+      og.innerHTML = `<div class="card"><div class="row"><b id="ost">Toca la diapositiva 1</b><span class="spacer"></span><span class="small muted" id="oer">0 errores</span></div>
+        <div class="order-list" style="margin-top:10px">${items.map(s => `<button data-n="${s.n}">${esc(s.title)}</button>`).join('')}</div></div>`;
+      og.querySelectorAll('.order-list button').forEach(b => b.onclick = () => {
+        if (+b.dataset.n === next) { b.classList.add('done'); b.textContent = next + '. ' + b.textContent; next++;
+          if (next > N) { logActivity(); og.innerHTML = `<div class="card" style="text-align:center"><h2>¡Secuencia completa!</h2><p>${errs} errores en ${fmt((Date.now() - t0) / 1000)}.</p><button class="btn pri" id="again">Otra vez</button></div>`; document.getElementById('again').onclick = seq; return; }
+          document.getElementById('ost').textContent = 'Toca la diapositiva ' + next;
+        } else { errs++; document.getElementById('oer').textContent = errs + ' error' + (errs === 1 ? '' : 'es'); b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); }
+      });
+    };
+    const nxt = () => {
+      let ok = 0, tot = 0;
+      const ask = () => {
+        const a = 1 + Math.floor(Math.random() * (N - 1)); const right = S[a];
+        const opts = shuffle([right, ...shuffle(S.filter(s => s.n !== a + 1 && s.n !== a)).slice(0, 3)]);
+        og.innerHTML = `<div class="card"><p class="small muted">Aciertos: ${ok}/${tot}</p><p>Acabas de terminar <b>${a}. ${esc(S[a - 1].title)}</b>. ¿Qué sigue? Di tu frase de transición en voz alta y elige.</p>
+          <div class="order-list">${opts.map(s => `<button data-n="${s.n}">${esc(s.title)}</button>`).join('')}</div><div id="fb"></div></div>`;
+        og.querySelectorAll('.order-list button').forEach(b => b.onclick = () => {
+          tot++; const good = +b.dataset.n === a + 1; if (good) ok++;
+          const first = right.text.replace(/^\[[^\]]*\]\s*/, '').split(/(?<=[.?!])\s/)[0];
+          document.getElementById('fb').innerHTML = `<div class="idea" style="${good ? '' : 'border-color:var(--bad);background:var(--bad-soft)'}"><b>${good ? '¡Correcto!' : 'Era: ' + (a + 1) + '. ' + esc(right.title)}</b><br>Tu frase de entrada: <i>«${esc(first)}»</i></div><button class="btn pri" id="nx">Siguiente</button>`;
+          og.querySelectorAll('.order-list button').forEach(x => x.disabled = true); document.getElementById('nx').onclick = ask; logActivity();
+        });
+      };
+      ask();
+    };
+    const list = () => { og.innerHTML = `<div class="card"><table><thead><tr><th>#</th><th>Diapositiva</th><th>Tiempo</th><th>Frase de entrada</th></tr></thead><tbody>${S.map(s => `<tr><td><b>${s.n}</b></td><td>${esc(s.title)}</td><td class="small">${s.start}–${s.end}</td><td class="small muted">${esc(s.text.replace(/^\[[^\]]*\]\s*/, '').split(/(?<=[.?!])\s/)[0])}</td></tr>`).join('')}</tbody></table></div>`; };
+    document.getElementById('g1').onclick = seq; document.getElementById('g2').onclick = nxt; document.getElementById('g3').onclick = list;
+    seq();
+  }
+
+  /* ---------- PALACIO DE LA MEMORIA ---------- */
+  const DEF_LOCI = ['Puerta de la calle', 'Recibidor', 'Perchero', 'Sala: sillón', 'Sala: televisión', 'Ventana de la sala', 'Comedor: mesa', 'Comedor: sillas', 'Cocina: refrigerador', 'Cocina: estufa', 'Cocina: fregadero', 'Patio de servicio', 'Lavadora', 'Pasillo', 'Baño: espejo', 'Baño: regadera', 'Recámara: puerta', 'Recámara: cama', 'Recámara: clóset', 'Escritorio', 'Computadora', 'Librero', 'Escaleras', 'Azotea', 'Tinaco'];
+  const SUG = ['Te presentas en la puerta con un letrero gigante que dice LGAC1', 'Un mapa de ruta pegado en la pared', '', 'Unas manos enormes con cejas levantadas sentadas en el sillón', 'La tele muestra un esqueleto de 543 puntos', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', 'Te despides agitando la mano desde lo alto'];
+  function palacio() {
+    if (!st.loci.length) st.loci = S.map((_, i) => ({ place: DEF_LOCI[i], assoc: SUG[i] || '' }));
+    let mode = 'edit';
+    const draw = () => {
+      const tabs = `<div class="row" style="margin-bottom:14px"><button class="btn ${mode === 'edit' ? 'pri' : ''}" data-m="edit">1 · Construir</button><button class="btn ${mode === 'walk' ? 'pri' : ''}" data-m="walk">2 · Recorrer</button><button class="btn ${mode === 'quiz' ? 'pri' : ''}" data-m="quiz">3 · Saltos al azar</button></div>`;
+      let body = '';
+      if (mode === 'edit') body = `<div class="card"><p class="small muted">Elige 25 lugares de un recorrido que conozcas de memoria (tu casa, tu camino a la facultad). En cada uno, imagina una escena <b>exagerada, visual y en movimiento</b> que represente la idea de la diapositiva. Escríbela en pocas palabras.</p>
+        ${S.map((s, i) => `<div class="locus"><b>${s.n}</b><input type="text" data-i="${i}" data-f="place" value="${esc(st.loci[i].place)}" aria-label="Lugar ${s.n}"><input class="lt" type="text" data-i="${i}" data-f="assoc" value="${esc(st.loci[i].assoc)}" placeholder="Escena para: ${esc(s.title)}" aria-label="Escena ${s.n}"></div>`).join('')}
+        <p class="small muted">Se guarda automáticamente.</p></div>`;
+      else body = '<div id="pw"></div>';
+      app.innerHTML = `<h1>Palacio de la memoria</h1><p class="muted" style="margin-top:-6px">El método de los lugares: asocias cada diapositiva a un sitio de un recorrido familiar y, al exponer, «caminas» mentalmente por él. Es ideal para no perder el orden.</p>${tabs}${body}`;
+      app.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { mode = b.dataset.m; draw(); });
+      app.querySelectorAll('.locus input').forEach(el => el.oninput = () => { st.loci[+el.dataset.i][el.dataset.f] = el.value; save(); });
+      if (mode === 'walk') walk(0); if (mode === 'quiz') quiz();
+    };
+    const reveal = (i, cont) => { const s = S[i]; return `<div class="card flash"><span class="pill" style="align-self:flex-start">Lugar ${i + 1}</span><div class="q">📍 ${esc(st.loci[i].place)}</div>
+      ${cont ? `<div class="a"><b>${s.n}. ${esc(s.title)}</b>${st.loci[i].assoc ? `<p class="muted">Escena: ${esc(st.loci[i].assoc)}</p>` : ''}<div class="idea">${esc(s.idea)}</div></div>` : '<p class="small muted">¿Qué diapositiva vive aquí? Visualiza la escena y di su idea clave en voz alta.</p>'}</div>`; };
+    const walk = (i, open) => {
+      const pw = document.getElementById('pw');
+      pw.innerHTML = reveal(i, open) + `<div class="row"><button class="btn" id="pb" ${i === 0 ? 'disabled' : ''}>← Anterior</button>${open ? '' : '<button class="btn pri" id="op">Revelar</button>'}<span class="spacer"></span><button class="btn ${open ? 'pri' : ''}" id="nb" ${i === N - 1 ? 'disabled' : ''}>Siguiente lugar →</button></div>`;
+      document.getElementById('pb').onclick = () => walk(i - 1); document.getElementById('nb').onclick = () => { logActivity(); walk(i + 1); };
+      const op = document.getElementById('op'); if (op) op.onclick = () => walk(i, true);
+    };
+    const quiz = () => {
+      const i = Math.floor(Math.random() * N); const pw = document.getElementById('pw');
+      pw.innerHTML = reveal(i, false) + '<button class="btn pri" id="op">Revelar</button>';
+      document.getElementById('op').onclick = () => { pw.innerHTML = reveal(i, true) + rateButtons(); bindRate(q => { rate('s:' + (i + 1), q); quiz(); }); };
+    };
+    save(); draw();
+  }
+
+  /* ---------- ENSAYO CRONOMETRADO ---------- */
+  function ensayo() {
+    const hist = st.rehearsals.slice(-8).reverse();
+    app.innerHTML = `<h1>Ensayo cronometrado</h1>
+    <p class="muted" style="margin-top:-6px">Presenta en voz alta, de pie, como el día real. Avanza con <span class="kbd">Espacio</span> o <span class="kbd">→</span> al terminar cada diapositiva; la app compara tu tiempo con el del guion.</p>
+    <div class="card"><div class="grid g3">
+      <label class="small"><b>Modo</b><select id="mode"><option value="titulos">Con títulos (idea clave a demanda)</option><option value="ciegas">A ciegas (solo número)</option></select></label>
+      <label class="small"><b>Desde la diapositiva</b><select id="from">${S.map(s => `<option value="${s.n}">${s.n}. ${esc(s.title)}</option>`).join('')}</select></label>
+      <label class="small"><b>Hasta la diapositiva</b><select id="to">${S.map(s => `<option value="${s.n}" ${s.n === N ? 'selected' : ''}>${s.n}. ${esc(s.title)}</option>`).join('')}</select></label>
+    </div><div class="row" style="margin-top:14px"><button class="btn pri" id="start">▶ Empezar ensayo</button><span class="small muted">Si te pasas, recorta primero los detalles de las diapositivas 11, 16 y 23.</span></div></div>
+    ${hist.length ? `<div class="card"><h3>Ensayos anteriores</h3><table><thead><tr><th>Fecha</th><th>Modo</th><th>Tramo</th><th>Tiempo</th><th>Objetivo</th></tr></thead><tbody>${hist.map(r => `<tr><td>${new Date(r.at).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}</td><td>${r.mode === 'ciegas' ? 'A ciegas' : 'Con títulos'}</td><td>${r.from}–${r.to}</td><td><b>${fmt(r.total)}</b></td><td>${fmt(r.target)} <span class="pill ${Math.abs(r.total - r.target) <= 30 ? 'ok' : r.total > r.target ? 'bad' : 'warn'}">${r.total - r.target >= 0 ? '+' : ''}${fmt(r.total - r.target)}</span></td></tr>`).join('')}</tbody></table></div>` : ''}`;
+    document.getElementById('start').onclick = () => {
+      const mode = document.getElementById('mode').value; let from = +document.getElementById('from').value, to = +document.getElementById('to').value;
+      if (to < from) [from, to] = [to, from];
+      run(mode, from, to);
+    };
+  }
+  function run(mode, from, to) {
+    let cur = from; const times = {}; let tStart = performance.now(), tSlide = tStart, paused = false, pauseAt = 0, showIdea = false, raf;
+    const target = S.slice(from - 1, to).reduce((a, s) => a + dur(s), 0);
+    const draw = () => {
+      const s = S[cur - 1];
+      app.innerHTML = `<div class="card" style="text-align:center">
+        <div class="row small muted"><span>Diapositiva ${cur} de ${to}</span><span class="spacer"></span><span>Total <b id="tt">0:00</b> / ${fmt(target)}</span></div>
+        <div class="slide-num" style="font-size:4rem;margin-top:14px">${cur}</div>
+        ${mode === 'titulos' ? `<h2>${esc(s.title)}</h2>` : '<h2 class="muted">· · ·</h2>'}
+        <div class="timer" id="ts">0:00</div><p class="muted">objetivo ${dur(s)} s</p>
+        <div class="bar" id="bar" style="max-width:520px;margin:0 auto"><i></i></div>
+        <div id="ib" style="max-width:640px;margin:14px auto 0;text-align:left">${showIdea ? `<div class="idea">${esc(s.idea)}</div>` : ''}</div>
+        <div class="row" style="justify-content:center;margin-top:18px">
+          <button class="btn" id="pi">${showIdea ? 'Ocultar' : 'Ver'} idea clave <span class="kbd">I</span></button>
+          <button class="btn" id="pp">${paused ? '▶ Reanudar' : '❚❚ Pausa'} <span class="kbd">P</span></button>
+          <button class="btn" id="ab">Terminar</button>
+          <button class="btn pri" id="nx">${cur === to ? 'Finalizar' : 'Siguiente'} <span class="kbd" style="color:inherit">Espacio</span></button></div></div>`;
+      document.getElementById('nx').onclick = next; document.getElementById('pp').onclick = pause; document.getElementById('ab').onclick = () => finish(true);
+      document.getElementById('pi').onclick = () => { showIdea = !showIdea; draw(); };
+    };
+    const loop = () => {
+      if (!paused) {
+        const now = performance.now(); const el = (now - tSlide) / 1000; const d = dur(S[cur - 1]);
+        const ts = document.getElementById('ts'); if (ts) { ts.textContent = fmt(el); ts.style.color = el > d ? 'var(--bad)' : ''; }
+        const tt = document.getElementById('tt'); if (tt) tt.textContent = fmt((now - tStart) / 1000);
+        const bar = document.getElementById('bar'); if (bar) { bar.firstChild.style.width = Math.min(100, el / d * 100) + '%'; bar.classList.toggle('over', el > d); }
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    const pause = () => { if (!paused) { paused = true; pauseAt = performance.now(); } else { const dlt = performance.now() - pauseAt; tStart += dlt; tSlide += dlt; paused = false; } draw(); };
+    const next = () => { if (paused) pause(); const now = performance.now(); times[cur] = (now - tSlide) / 1000; tSlide = now; showIdea = false; if (cur === to) finish(false); else { cur++; draw(); } };
+    const finish = aborted => {
+      cancelAnimationFrame(raf); off();
+      if (!times[cur] && aborted) times[cur] = (performance.now() - tSlide) / 1000;
+      const done = Object.keys(times).map(Number); const total = done.reduce((a, k) => a + times[k], 0);
+      if (!aborted) { st.rehearsals.push({ at: Date.now(), mode, from, to, total, target, times }); st.rehearsals = st.rehearsals.slice(-30); logActivity(); save(); }
+      const tgtDone = done.reduce((a, k) => a + dur(S[k - 1]), 0);
+      app.innerHTML = `<div class="card"><h1>${aborted ? 'Ensayo interrumpido' : 'Ensayo terminado'}</h1>
+        <div class="row"><span class="score">${fmt(total)}</span><span class="muted">objetivo ${fmt(tgtDone)} · diferencia ${total - tgtDone >= 0 ? '+' : ''}${fmt(total - tgtDone)}</span></div>
+        <p class="small muted">${Math.abs(total - tgtDone) <= 30 ? '¡Dentro de ±30 s del objetivo!' : total > tgtDone ? 'Te pasaste: identifica abajo las diapositivas en rojo y recorta detalles (empieza por la 11, 16 y 23).' : 'Fuiste rápido: revisa que no te comas ideas y haz pausas en la hipótesis (diap. 15).'}</p>
+        <table><thead><tr><th>#</th><th>Diapositiva</th><th>Tuyo</th><th>Guion</th><th>Dif.</th></tr></thead><tbody>${done.map(k => { const d = dur(S[k - 1]); const df = times[k] - d; return `<tr><td>${k}</td><td>${esc(S[k - 1].title)}</td><td>${fmt(times[k])}</td><td>${d} s</td><td><span class="pill ${Math.abs(df) <= 5 ? 'ok' : df > 0 ? 'bad' : 'warn'}">${df >= 0 ? '+' : ''}${Math.round(df)} s</span></td></tr>`; }).join('')}</tbody></table>
+        <div class="row" style="margin-top:14px"><a class="btn pri" href="#/ensayo" id="ag">Nuevo ensayo</a><a class="btn" href="#/">Inicio</a></div></div>`;
+      document.getElementById('ag').onclick = e => { e.preventDefault(); ensayo(); };
+    };
+    const off = onKey(e => { if (e.key === ' ' || e.key === 'ArrowRight') { e.preventDefault(); next(); } else if (e.key.toLowerCase() === 'p') pause(); else if (e.key.toLowerCase() === 'i') { showIdea = !showIdea; draw(); } });
+    cleanup = () => { cancelAnimationFrame(raf); off(); };
+    draw(); loop();
+  }
+
+  /* ---------- LA CIENCIA ---------- */
+  function ciencia() {
+    const M = [
+      ['Práctica de recuperación (autoevaluación)', 'Alta', 'Huecos, Recitar, Repaso, Cifras, Comité', 'Intentar recordar sin mirar fortalece la memoria mucho más que releer. En el estudio clásico de Roediger y Karpicke (2006), quienes se autoevaluaron recordaron bastante más una semana después que quienes releyeron el mismo texto, aunque estos últimos se sentían más seguros. La revisión de Dunlosky y colaboradores (2013) le da la calificación de utilidad más alta entre diez técnicas de estudio.', 'Recita y luego compara; no leas el guion «para repasar».'],
+      ['Práctica espaciada (repetición espaciada)', 'Alta', 'Repaso del día', 'Distribuir el estudio en varios días produce recuerdos más duraderos que concentrarlo en una sola sesión. El meta-análisis de Cepeda y colaboradores (2006), con cientos de experimentos, confirma el efecto, y Dunlosky et al. (2013) también la califican con utilidad alta. La app programa cada tarjeta con un algoritmo tipo SM-2 y acorta los intervalos para que todo se repase antes de tu fecha.', 'Mejor 20 minutos diarios que 2 horas la noche anterior.'],
+      ['Efecto de producción (decirlo en voz alta)', 'Moderada–alta', 'Recitar, Ensayo, Pistas', 'Producir el material en voz alta mejora su recuerdo frente a leerlo en silencio (MacLeod et al., 2010). El efecto es más claro cuando se compara lo dicho en voz alta con lo leído en silencio dentro de una misma sesión, y además ensayas la articulación real que usarás frente al comité.', 'Practica de pie y en voz alta, no mentalmente.'],
+      ['Pistas que se desvanecen', 'Moderada', 'Pistas que se desvanecen', 'Se dan pistas (letras iniciales) que se retiran poco a poco hasta recordar sin ayuda. Glisky, Schacter y Tulving (1986) la desarrollaron en rehabilitación de memoria; en personas sin daño cerebral combina dos efectos bien probados: el recuerdo con pistas y la recuperación cada vez más exigente (una «dificultad deseable»).', 'Sube de nivel solo cuando lo digas sin tocar ninguna palabra.'],
+      ['Fragmentación y comprensión antes de memorizar', 'Alta (principio cognitivo)', 'Estudiar', 'La memoria de trabajo maneja pocos elementos a la vez; agrupar el material en bloques con sentido lo hace manejable (Miller, 1956; Gobet et al., 2001). Los actores profesionales memorizan mejor cuando primero entienden la intención de cada parte en lugar de repetir palabra por palabra (Noice y Noice, 2006). Por eso la app empieza con la «idea clave».', 'Una diapositiva a la vez: idea → estructura → texto.'],
+      ['Método de los lugares (palacio de la memoria)', 'Alta (meta-análisis)', 'Palacio de la memoria', 'Asociar cada elemento a un lugar de un recorrido conocido mejora el recuerdo en orden. Un meta-análisis de 13 ensayos controlados aleatorizados encontró un efecto de tamaño medio (g = 0.65; Twomey y Kroneisen, 2021), y Dresler et al. (2017) mostraron que unas semanas de entrenamiento cambian la conectividad cerebral hacia el patrón de los campeones de memoria. Era la técnica de los oradores clásicos para recordar discursos.', 'Úsalo para el orden; el contenido lo aportan los demás métodos.'],
+      ['Práctica intercalada', 'Moderada', 'Repaso del día (mezcla tipos de tarjeta)', 'Mezclar distintos tipos de material en una sesión ayuda a distinguirlos y a recuperarlos de forma flexible (Dunlosky et al., 2013, utilidad moderada). El repaso alterna diapositivas, cifras y preguntas como ocurrirá en la sesión real.', 'No repases las 25 diapositivas siempre en el mismo orden.'],
+      ['Ensayo en condiciones reales', 'Principio de especificidad de la codificación', 'Ensayo cronometrado, Simulacro del comité', 'Recordamos mejor cuando las condiciones de práctica se parecen a las de la prueba (Tulving y Thomson, 1973). Ensayar de pie, con cronómetro y contestando preguntas inesperadas acerca la práctica a la situación real; además, autoevaluarse reduce la ansiedad ante exámenes (Agarwal et al., 2014).', 'Haz al menos dos ensayos completos «a ciegas» antes del día.'],
+      ['Dormir después de estudiar', 'Alta', '(fuera de la app)', 'Durante el sueño se consolida lo aprendido en el día (Diekelmann y Born, 2010). Una sesión de repaso por la noche y otra corta por la mañana aprovechan ese efecto.', 'No sacrifiques sueño por estudiar más la última noche.'],
+    ];
+    app.innerHTML = `<h1>La ciencia detrás de los métodos</h1>
+    <p class="muted" style="margin-top:-6px">Solo se incluyeron técnicas con respaldo experimental. Releer y subrayar, las más usadas por estudiantes, tienen utilidad baja según Dunlosky et al. (2013), por eso aquí casi no se relee: se recupera.</p>
+    <div class="card"><h3>Rutina recomendada</h3><ol>
+      <li><b>Primera vez con cada diapositiva (≈5–8 min):</b> Estudiar → Pistas que se desvanecen (niveles 0 a 6) → Recitar y comparar.</li>
+      <li><b>Cada día (15–25 min):</b> Repaso del día. Califícate con honestidad: «Otra vez» no es fracaso, es lo que hace funcionar el sistema.</li>
+      <li><b>Cada 2–3 días:</b> Orden de diapositivas y un recorrido por el palacio de la memoria.</li>
+      <li><b>Últimos 3 días:</b> 1–2 ensayos completos cronometrados por día (el último a ciegas) y el simulacro del comité.</li>
+      <li><b>La noche anterior:</b> repaso ligero y a dormir.</li></ol></div>
+    <div class="grid g2">${M.map(m => `<div class="card"><h3>${m[0]}</h3><p><span class="pill ${/^Alta/.test(m[1]) ? 'ok' : 'warn'}">Evidencia: ${m[1]}</span> <span class="small muted">En la app: ${m[2]}</span></p><p class="small">${m[3]}</p><p class="small" style="margin-bottom:0"><b>Cómo aplicarlo:</b> ${m[4]}</p></div>`).join('')}</div>
+    <div class="card ref small"><h3>Referencias</h3><ul>
+      <li>Agarwal, P. K., D'Antonio, L., Roediger, H. L., McDermott, K. B. y McDaniel, M. A. (2014). Classroom-based programs of retrieval practice reduce middle school and high school students' test anxiety. <i>Journal of Applied Research in Memory and Cognition, 3</i>(3), 131–139.</li>
+      <li>Cepeda, N. J., Pashler, H., Vul, E., Wixted, J. T. y Rohrer, D. (2006). Distributed practice in verbal recall tasks: A review and quantitative synthesis. <i>Psychological Bulletin, 132</i>(3), 354–380.</li>
+      <li>Diekelmann, S. y Born, J. (2010). The memory function of sleep. <i>Nature Reviews Neuroscience, 11</i>(2), 114–126.</li>
+      <li>Dresler, M., Shirer, W. R., Konrad, B. N., et al. (2017). Mnemonic training reshapes brain networks to support superior memory. <i>Neuron, 93</i>(5), 1227–1235.</li>
+      <li>Dunlosky, J., Rawson, K. A., Marsh, E. J., Nathan, M. J. y Willingham, D. T. (2013). Improving students' learning with effective learning techniques. <i>Psychological Science in the Public Interest, 14</i>(1), 4–58.</li>
+      <li>Glisky, E. L., Schacter, D. L. y Tulving, E. (1986). Learning and retention of computer-related vocabulary in memory-impaired patients: Method of vanishing cues. <i>Journal of Clinical and Experimental Neuropsychology, 8</i>(3), 292–312.</li>
+      <li>Gobet, F., Lane, P. C. R., Croker, S., et al. (2001). Chunking mechanisms in human learning. <i>Trends in Cognitive Sciences, 5</i>(6), 236–243.</li>
+      <li>MacLeod, C. M., Gopie, N., Hourihan, K. L., Neary, K. R. y Ozubko, J. D. (2010). The production effect: Delineation of a phenomenon. <i>Journal of Experimental Psychology: Learning, Memory, and Cognition, 36</i>(3), 671–685.</li>
+      <li>Miller, G. A. (1956). The magical number seven, plus or minus two. <i>Psychological Review, 63</i>(2), 81–97.</li>
+      <li>Noice, H. y Noice, T. (2006). What studies of actors and acting can tell us about memory and cognitive functioning. <i>Current Directions in Psychological Science, 15</i>(1), 14–18.</li>
+      <li>Roediger, H. L. y Karpicke, J. D. (2006). Test-enhanced learning: Taking memory tests improves long-term retention. <i>Psychological Science, 17</i>(3), 249–255.</li>
+      <li>Tulving, E. y Thomson, D. M. (1973). Encoding specificity and retrieval processes in episodic memory. <i>Psychological Review, 80</i>(5), 352–373.</li>
+      <li>Twomey, C. y Kroneisen, M. (2021). The effectiveness of the loci method as a mnemonic device: Meta-analysis. <i>Quarterly Journal of Experimental Psychology, 74</i>(8), 1317–1326.</li>
+    </ul></div>`;
+  }
+
+  /* ---------- AJUSTES ---------- */
+  function ajustes() {
+    app.innerHTML = `<h1>Progreso</h1><div class="card">
+      <p>Tu progreso vive solo en este navegador. Para pasarlo a otro dispositivo, expórtalo aquí e impórtalo allá.</p>
+      <div class="row"><button class="btn pri" id="ex">Exportar progreso</button><label class="btn">Importar<input type="file" id="im" accept=".json" hidden></label><span class="spacer"></span><button class="btn" id="rs" style="color:var(--bad)">Reiniciar todo</button></div></div>`;
+    document.getElementById('ex').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(st, null, 1)], { type: 'application/json' })); a.download = 'progreso-guion-' + todayKey() + '.json'; a.click(); };
+    document.getElementById('im').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { try { st = Object.assign(blank(), JSON.parse(t)); save(); toast('Progreso importado'); } catch (err) { toast('Archivo no válido'); } }); };
+    document.getElementById('rs').onclick = () => { if (confirm('¿Borrar todo tu progreso? No se puede deshacer.')) { st = blank(); save(); toast('Progreso reiniciado'); } };
+  }
+
+  route();
+})();
