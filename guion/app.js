@@ -11,6 +11,8 @@
   /* ---------- estado ---------- */
   const blank = () => ({ cards: {}, best: {}, studied: {}, vlevel: {}, loci: [], date: '', rehearsals: [], log: {}, newPerDay: 10 });
   let st = load();
+  if (!st.date) { st.date = '2026-12-10'; st.newPerDay = 30; }
+  st.plan = st.plan || {};
   function load() {
     try { const raw = localStorage.getItem(KEY); if (raw) return Object.assign(blank(), JSON.parse(raw)); } catch (e) {}
     return blank();
@@ -57,6 +59,12 @@
   function rate(id, q) { // q: 0 otra vez, 1 difícil, 2 bien, 3 fácil
     const c = st.cards[id] || { ef: 2.5, int: 0, reps: 0, due: 0 };
     const now = Date.now();
+    const dlx = daysLeft();
+    if (dlx !== null && dlx >= 0 && dlx <= 3) { // modo intensivo: intervalos en horas
+      if (q === 0) { c.reps = 0; c.ef = Math.max(1.3, c.ef - 0.2); } else c.reps += 1;
+      const h = [10 / 60, 2, 5, 9][q] * (q > 0 ? Math.min(2, 1 + (c.reps - 1) * 0.5) : 1);
+      c.int = 0; c.due = now + h * 3600000; c.last = now; st.cards[id] = c; logActivity(); save(); return;
+    }
     if (q === 0) { c.reps = 0; c.int = 0; c.due = now + 10 * 60000; c.ef = Math.max(1.3, c.ef - 0.2); }
     else {
       c.reps += 1;
@@ -96,7 +104,7 @@
       a.classList.toggle('on', view === 'tarjetas' ? a.getAttribute('href') === '#/tarjetas/' + arg : v === view);
     });
     const n = clamp(parseInt(arg, 10) || 1, 1, N);
-    const views = { '': home, repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo, ciencia, ajustes };
+    const views = { '': home, plan, diapositivas: () => diapositivas(n), repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo: () => ensayo(arg), ciencia, ajustes };
     (views[view] || home)();
     window.scrollTo(0, 0);
   }
@@ -120,7 +128,7 @@
       <span class="pill">${s.start} – ${s.end} · ${dur(s)} s</span></div>`;
   }
   function methodLinks(n, except) {
-    const m = [['estudiar', 'Estudiar'], ['desvanecer', 'Pistas que se desvanecen'], ['huecos', 'Huecos'], ['recitar', 'Recitar y comparar']];
+    const m = [['diapositivas', 'Diapositiva + guion'], ['estudiar', 'Estudiar'], ['desvanecer', 'Pistas que se desvanecen'], ['huecos', 'Huecos'], ['recitar', 'Recitar y comparar']];
     return `<div class="row small">Practicar esta diapositiva con: ${m.filter(x => x[0] !== except).map(x => `<a class="btn sm ghost" href="#/${x[0]}/${n}">${x[1]}</a>`).join('')}</div>`;
   }
 
@@ -133,6 +141,7 @@
     if (dl === null) plan = 'Indica la fecha de tu presentación y la app ajustará los intervalos de repaso para que todo llegue fresco ese día.';
     else if (dl < 0) plan = 'La fecha ya pasó. Cámbiala si tienes otra presentación.';
     else if (dl <= 1) plan = '<b>Último día:</b> no metas material nuevo. Haz el <a href="#/repaso">repaso del día</a>, un <a href="#/ensayo">ensayo completo cronometrado</a> y duerme bien: el sueño consolida lo aprendido.';
+    else if (dl <= 3) plan = `<b>Faltan ${dl} días: modo intensivo.</b> Los repasos se programan en horas, no en días. Sigue el plan paso a paso: hoy y mañana aprendes por bloques y el jueves temprano solo repasas y ensayas.`;
     else if (dl <= 4) plan = `<b>Faltan ${dl} días:</b> prioriza recuperar sin mirar. Cada día: repaso del día, 2 ensayos completos (uno «a ciegas») y las preguntas del comité.`;
     else plan = `<b>Faltan ${dl} días:</b> estudia unas ${Math.ceil(N / Math.max(1, dl - 3))} diapositivas nuevas por día (comprender → pistas → recitar) y haz el repaso del día. Deja los últimos 3 días para ensayos completos.`;
     const methods = [
@@ -157,11 +166,12 @@
         ${dl !== null && dl >= 0 ? `<span class="pill ${dl <= 2 ? 'bad' : dl <= 6 ? 'warn' : 'ok'}">${dl === 0 ? '¡Es hoy!' : 'Faltan ' + dl + ' día' + (dl === 1 ? '' : 's')}</span>` : ''}
       </div>
       <p style="margin:0">${plan}</p>
+      ${dl !== null && dl >= 0 && dl <= 3 ? `<a class="btn pri" href="#/plan" style="margin-top:12px">Abrir mi plan intensivo →</a>` : ''}
     </div>
     <div class="grid g3">
       <a class="card method" href="#/repaso" style="border-color:var(--pri)"><span class="muted small">Para hoy</span><span class="score">${due}</span><span>tarjetas por repasar · ${nw} nuevas disponibles</span><span class="btn pri sm" style="align-self:flex-start;margin-top:6px">Empezar repaso →</span></a>
       <div class="card"><span class="muted small">Diapositivas</span><div class="score">${solid}<span class="muted" style="font-size:1.1rem"> / ${N} dominadas</span></div><span class="small muted">${studied} ya trabajadas · racha de ${streak} día${streak === 1 ? '' : 's'}</span></div>
-      <div class="card"><span class="muted small">Último ensayo</span>${st.rehearsals.length ? (() => { const r = st.rehearsals[st.rehearsals.length - 1]; return `<div class="score">${fmt(r.total)}</div><span class="small muted">${r.mode === 'ciegas' ? 'a ciegas' : 'con títulos'} · ${new Date(r.at).toLocaleDateString('es-MX')} · objetivo ${fmt(r.target)}</span>`; })() : '<p class="muted">Aún no hay ensayos. <a href="#/ensayo">Haz el primero</a>.</p>'}</div>
+      <div class="card"><span class="muted small">Último ensayo</span>${st.rehearsals.length ? (() => { const r = st.rehearsals[st.rehearsals.length - 1]; return `<div class="score">${fmt(r.total)}</div><span class="small muted">${({ ciegas: 'a ciegas', diapos: 'con diapositivas' })[r.mode] || 'con títulos'} · ${new Date(r.at).toLocaleDateString('es-MX')} · objetivo ${fmt(r.target)}</span>`; })() : '<p class="muted">Aún no hay ensayos. <a href="#/ensayo">Haz el primero</a>.</p>'}</div>
     </div>
     <div class="card">
       <div class="row"><h3 style="margin:0">Mapa de dominio</h3><span class="spacer"></span>
@@ -174,6 +184,99 @@
     <div class="grid g3">${methods.map(m => `<a class="card method" href="#/${m[0]}"><h3 style="margin:0">${m[1]}</h3><span class="small muted">${m[2]}</span><span class="ev"><span class="pill ${m[3].startsWith('Evidencia alta') ? 'ok' : 'warn'}">${m[3]}</span></span></a>`).join('')}</div>
     <p class="small muted" style="margin-top:20px">Tu progreso se guarda solo en este navegador. <a href="#/ajustes">Exportar, importar o reiniciar</a>.</p>`;
     document.getElementById('pdate').onchange = e => { st.date = e.target.value; save(); home(); };
+  }
+
+
+  /* ---------- imágenes de diapositivas ---------- */
+  const imgSrc = n => 'slides/' + String(n).padStart(2, '0') + '.jpg';
+  function slideImg(n, style) {
+    return `<div class="sl-img" style="${style || ''}"><img src="${imgSrc(n)}" alt="Diapositiva ${n}" loading="lazy" onerror="this.parentNode.classList.add('missing');this.remove()"><div class="sl-miss"><b>${n}</b><span>${esc(S[n - 1].title)}</span><small>Imagen de la diapositiva pendiente</small></div></div>`;
+  }
+
+  /* ---------- DIAPOSITIVAS + GUION ---------- */
+  let dMode = 'juntos';
+  function diapositivas(n) {
+    const s = S[n - 1];
+    const tabs = [['juntos', 'Diapositiva + guion'], ['solo', 'Solo diapositiva (recita)'], ['galeria', 'Todas']];
+    let body;
+    if (dMode === 'galeria') {
+      body = `<div class="grid g3">${S.map(x => `<a class="card method" style="padding:10px" href="#/diapositivas/${x.n}" data-go="juntos">${slideImg(x.n)}<span class="small"><b>${x.n}.</b> ${esc(x.title)} <span class="muted">· ${dur(x)} s</span></span></a>`).join('')}</div>`;
+    } else {
+      const solo = dMode === 'solo';
+      body = `${slideNav('diapositivas', n)}
+      <div class="dv">
+        <div class="dv-l">${slideImg(n)}
+          <div class="row small muted" style="margin-top:8px"><span>${s.start} – ${s.end} · ${dur(s)} s</span><span class="spacer"></span>${n < N ? `<span>Sigue: ${n + 1}. ${esc(S[n].title)}</span>` : ''}</div></div>
+        <div class="dv-r card">
+          ${slideHead(s)}
+          ${solo ? `<p class="small muted">Mira solo la diapositiva y di su guion completo en voz alta, como el día de la presentación. Después revisa.</p>
+            <div id="dvans" style="display:none"><div class="idea"><b>Idea clave</b> — ${esc(s.idea)}</div><div class="script">${renderScript(s.text)}</div><h3>¿Cómo te fue?</h3>${rateButtons()}</div>
+            <button class="btn pri" id="dvshow" style="width:100%;justify-content:center;padding:12px">Mostrar guion <span class="kbd" style="color:inherit;margin-left:6px">Espacio</span></button>`
+          : `<div class="idea"><b>Idea clave</b> — ${esc(s.idea)}</div><div class="script">${renderScript(s.text)}</div>
+            <p class="small muted">Las indicaciones en gris te dicen qué señalar en esta diapositiva. Léelo en voz alta mirando la imagen: vas a asociar cada parte del texto con su lugar en la pantalla.</p>
+            <div class="row"><button class="btn" id="tts">🔊 Escuchar</button><span class="spacer"></span><button class="btn pri" id="dvsolo">Ahora sin texto →</button></div>`}
+        </div></div>
+      ${methodLinks(n, 'diapositivas')}`;
+    }
+    app.innerHTML = `<h1 style="margin-bottom:4px">Diapositivas + guion</h1>
+      <p class="muted" style="margin-top:0">Aprende el texto junto a lo que verás en pantalla: el día de la presentación, cada diapositiva será tu pista.</p>
+      <div class="levels" style="margin-bottom:14px">${tabs.map(t => `<button data-dm="${t[0]}" class="${dMode === t[0] ? 'on' : ''}">${t[1]}</button>`).join('')}</div>${body}`;
+    app.querySelectorAll('[data-dm]').forEach(b => b.onclick = () => { dMode = b.dataset.dm; diapositivas(n); });
+    app.querySelectorAll('[data-go]').forEach(a => a.addEventListener('click', () => dMode = 'juntos'));
+    if (dMode === 'galeria') return;
+    bindSlideNav('diapositivas', n);
+    const tts = document.getElementById('tts'); if (tts) tts.onclick = e => speak(s.text, e.target);
+    const so = document.getElementById('dvsolo'); if (so) so.onclick = () => { dMode = 'solo'; st.studied[n] = true; save(); diapositivas(n); };
+    const sh = document.getElementById('dvshow');
+    if (sh) {
+      const show = () => { if (!document.getElementById('dvshow')) return; document.getElementById('dvans').style.display = ''; sh.remove(); bindRate(q => { rate('s:' + n, q); st.studied[n] = true; save(); toast(q === 0 ? 'Repítela otra vez' : 'Repaso programado'); if (q === 0) diapositivas(n); else if (n < N) location.hash = '#/diapositivas/' + (n + 1); }); };
+      sh.onclick = show;
+      const prev = cleanup; const off = onKey(e => { if (e.key === ' ' && document.getElementById('dvshow')) { e.preventDefault(); show(); } });
+      cleanup = () => { prev && prev(); off(); };
+    }
+  }
+
+  /* ---------- PLAN INTENSIVO ---------- */
+  const BLOCKS = [[1, 6, 'Introducción, términos y visión por computadora'], [7, 12, 'Costo, antecedentes, problema, justificación y LGAC1'], [13, 18, 'Objetivos, alcance, hipótesis, marco y método'], [19, 25, 'Enfoque, instrumentos, cronograma, mapeo y cierre']];
+  const blockTask = (id, b, mins) => ({ id, t: `Aprender el bloque ${b + 1}: diapositivas ${BLOCKS[b][0]}–${BLOCKS[b][1]}`, d: `${BLOCKS[b][2]}. Para cada diapositiva: <b>Diapositiva + guion</b> (léela en voz alta 2 veces) → <b>Pistas</b> hasta el nivel 6 → <b>Solo diapositiva</b>. Al final, ensaya el bloque completo con cronómetro.`, mins, block: b });
+  const PLAN = [
+    { day: 'Hoy · martes 8', note: 'Tarde y noche. Aprende la primera mitad.', tasks: [
+      blockTask('m1', 0, 45),
+      { id: 'm1b', t: 'Pausa de 10 minutos', d: 'Levántate, toma agua y no repases. Las pausas cortas ayudan a consolidar lo que acabas de estudiar.', mins: 10 },
+      blockTask('m2', 1, 45),
+      { id: 'm3', t: 'Orden de 1 a 12 y palacio de la memoria', d: 'Reconstruye la secuencia y asigna un lugar a cada diapositiva de la 1 a la 12.', mins: 15, links: [['orden', 'Orden'], ['palacio', 'Palacio']] },
+      { id: 'm4', t: 'Antes de dormir: repaso del día', d: 'Lo que repasas justo antes de dormir se consolida durante la noche. Después, a dormir: el sueño es parte del estudio.', mins: 15, links: [['repaso', 'Repaso del día']] },
+    ] },
+    { day: 'Mañana · miércoles 9', note: 'Aprende la segunda mitad y ensaya todo.', tasks: [
+      { id: 'x1', t: 'Al despertar: repaso del día', d: 'Recupera lo de ayer antes de meter material nuevo. Lo que salga en «Otra vez» repásalo en <b>Solo diapositiva</b>.', mins: 15, links: [['repaso', 'Repaso del día']] },
+      { id: 'x1b', t: 'Ensayo de la primera mitad (1–12), con diapositivas', d: 'Comprueba que lo de ayer sigue firme y en tiempo (objetivo 7:10).', mins: 10, links: [['ensayo/1-12', 'Ensayar 1–12']] },
+      blockTask('x2', 2, 45),
+      blockTask('x3', 3, 45),
+      { id: 'x4', t: 'Cifras clave', d: 'Las 30 tarjetas. Los números son lo que más fácil se confunde.', mins: 10, links: [['tarjetas/cifras', 'Cifras']] },
+      { id: 'x5', t: 'Primer ensayo completo, con diapositivas', d: 'De pie, en voz alta, sin detenerte. Después repasa en <b>Diapositiva + guion</b> las que salieron en rojo.', mins: 25, links: [['ensayo/1-25', 'Ensayo completo']] },
+      { id: 'x6', t: 'Simulacro del comité', d: 'Contesta en voz alta las 15 preguntas probables, en una o dos frases cada una.', mins: 20, links: [['tarjetas/comite', 'Comité']] },
+      { id: 'x7', t: 'Noche: ensayo completo a ciegas + repaso del día', d: 'Un ensayo sin títulos ni imágenes y luego el repaso. Duerme 7–8 horas.', mins: 30, links: [['ensayo/1-25', 'Ensayo'], ['repaso', 'Repaso']] },
+    ] },
+    { day: 'Jueves 10 · temprano', note: 'Nada nuevo: solo recuperar y ensayar.', tasks: [
+      { id: 'j1', t: 'Repaso del día (solo lo vencido)', d: 'Rápido y sin presión.', mins: 10, links: [['repaso', 'Repaso del día']] },
+      { id: 'j2', t: 'Un ensayo completo con diapositivas', d: 'De pie y en voz alta, como en la sala. Fíjate solo en las transiciones.', mins: 15, links: [['ensayo/1-25', 'Ensayo completo']] },
+      { id: 'j3', t: 'Cifras y las 5 preguntas que más te preocupen', d: 'Últimos 10 minutos de recuperación.', mins: 10, links: [['tarjetas/cifras', 'Cifras'], ['tarjetas/comite', 'Comité']] },
+      { id: 'j4', t: 'Repasa solo las ideas clave', d: 'En la galería de <b>Diapositivas + guion</b>: mira cada imagen y di su idea clave. Respira: ya te lo sabes.', mins: 5, links: [['diapositivas/1', 'Diapositivas']] },
+    ] },
+  ];
+  function plan() {
+    const all = PLAN.flatMap(d => d.tasks); const done = all.filter(t => st.plan[t.id]).length;
+    const chips = b => { const [a, z] = BLOCKS[b]; return `<div class="row" style="gap:5px;margin-top:8px">${S.slice(a - 1, z).map(s => `<a class="btn sm m${mastery(s.n)}" href="#/diapositivas/${s.n}" title="${esc(s.title)}">${s.n}</a>`).join('')}<a class="btn sm" href="#/ensayo/${a}-${z}">⏱ Ensayar bloque</a></div>`; };
+    app.innerHTML = `<h1>Plan intensivo: martes, miércoles y jueves temprano</h1>
+      <p class="muted" style="margin-top:-6px">Cuatro bloques de 6–7 diapositivas: dos hoy y dos mañana, con repasos antes de dormir y al despertar. En este modo los repasos vuelven en horas, no en días.</p>
+      <div class="card"><div class="row"><b>${done} de ${all.length} pasos</b><span class="spacer"></span><span class="small muted">≈${all.reduce((a, t) => a + t.mins, 0)} min en total</span></div><div class="bar" style="margin-top:8px"><i style="width:${done / all.length * 100}%"></i></div></div>
+      ${PLAN.map(d => `<div class="card"><h2 style="margin-bottom:2px">${d.day}</h2><p class="muted small" style="margin-top:0">${d.note}</p>
+        ${d.tasks.map(t => `<div class="task ${st.plan[t.id] ? 'done' : ''}"><label><input type="checkbox" data-t="${t.id}" ${st.plan[t.id] ? 'checked' : ''}><span><b>${t.t}</b> <span class="pill">${t.mins} min</span></span></label>
+          <div class="small task-d">${t.d}</div>
+          ${t.block !== undefined ? chips(t.block) : ''}
+          ${t.links ? `<div class="row" style="gap:6px;margin-top:6px">${t.links.map(l => `<a class="btn sm" href="#/${l[0]}">${l[1]} →</a>`).join('')}</div>` : ''}</div>`).join('')}</div>`).join('')}
+      <p class="small muted">Los números de cada bloque se colorean según tu dominio. Si te quedas sin tiempo, prioriza: repasos al despertar y al dormir, y al menos un ensayo completo el miércoles.</p>`;
+    app.querySelectorAll('[data-t]').forEach(c => c.onchange = () => { st.plan[c.dataset.t] = c.checked; save(); plan(); });
   }
 
   /* ---------- ESTUDIAR ---------- */
@@ -549,16 +652,17 @@
   }
 
   /* ---------- ENSAYO CRONOMETRADO ---------- */
-  function ensayo() {
+  function ensayo(arg) {
+    const pre = /^(\d+)-(\d+)$/.exec(arg || '') || [0, 1, N];
     const hist = st.rehearsals.slice(-8).reverse();
     app.innerHTML = `<h1>Ensayo cronometrado</h1>
     <p class="muted" style="margin-top:-6px">Presenta en voz alta, de pie, como el día real. Avanza con <span class="kbd">Espacio</span> o <span class="kbd">→</span> al terminar cada diapositiva; la app compara tu tiempo con el del guion.</p>
     <div class="card"><div class="grid g3">
-      <label class="small"><b>Modo</b><select id="mode"><option value="titulos">Con títulos (idea clave a demanda)</option><option value="ciegas">A ciegas (solo número)</option></select></label>
-      <label class="small"><b>Desde la diapositiva</b><select id="from">${S.map(s => `<option value="${s.n}">${s.n}. ${esc(s.title)}</option>`).join('')}</select></label>
-      <label class="small"><b>Hasta la diapositiva</b><select id="to">${S.map(s => `<option value="${s.n}" ${s.n === N ? 'selected' : ''}>${s.n}. ${esc(s.title)}</option>`).join('')}</select></label>
+      <label class="small"><b>Modo</b><select id="mode"><option value="diapos">Con las diapositivas (como el día real)</option><option value="titulos">Con títulos (idea clave a demanda)</option><option value="ciegas">A ciegas (solo número)</option></select></label>
+      <label class="small"><b>Desde la diapositiva</b><select id="from">${S.map(s => `<option value="${s.n}" ${s.n === +pre[1] ? 'selected' : ''}>${s.n}. ${esc(s.title)}</option>`).join('')}</select></label>
+      <label class="small"><b>Hasta la diapositiva</b><select id="to">${S.map(s => `<option value="${s.n}" ${s.n === +pre[2] ? 'selected' : ''}>${s.n}. ${esc(s.title)}</option>`).join('')}</select></label>
     </div><div class="row" style="margin-top:14px"><button class="btn pri" id="start">▶ Empezar ensayo</button><span class="small muted">Si te pasas, recorta primero los detalles de las diapositivas 11, 16 y 23.</span></div></div>
-    ${hist.length ? `<div class="card"><h3>Ensayos anteriores</h3><table><thead><tr><th>Fecha</th><th>Modo</th><th>Tramo</th><th>Tiempo</th><th>Objetivo</th></tr></thead><tbody>${hist.map(r => `<tr><td>${new Date(r.at).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}</td><td>${r.mode === 'ciegas' ? 'A ciegas' : 'Con títulos'}</td><td>${r.from}–${r.to}</td><td><b>${fmt(r.total)}</b></td><td>${fmt(r.target)} <span class="pill ${Math.abs(r.total - r.target) <= 30 ? 'ok' : r.total > r.target ? 'bad' : 'warn'}">${r.total - r.target >= 0 ? '+' : ''}${fmt(r.total - r.target)}</span></td></tr>`).join('')}</tbody></table></div>` : ''}`;
+    ${hist.length ? `<div class="card"><h3>Ensayos anteriores</h3><table><thead><tr><th>Fecha</th><th>Modo</th><th>Tramo</th><th>Tiempo</th><th>Objetivo</th></tr></thead><tbody>${hist.map(r => `<tr><td>${new Date(r.at).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}</td><td>${({ ciegas: 'A ciegas', diapos: 'Con diapositivas' })[r.mode] || 'Con títulos'}</td><td>${r.from}–${r.to}</td><td><b>${fmt(r.total)}</b></td><td>${fmt(r.target)} <span class="pill ${Math.abs(r.total - r.target) <= 30 ? 'ok' : r.total > r.target ? 'bad' : 'warn'}">${r.total - r.target >= 0 ? '+' : ''}${fmt(r.total - r.target)}</span></td></tr>`).join('')}</tbody></table></div>` : ''}`;
     document.getElementById('start').onclick = () => {
       const mode = document.getElementById('mode').value; let from = +document.getElementById('from').value, to = +document.getElementById('to').value;
       if (to < from) [from, to] = [to, from];
@@ -573,7 +677,7 @@
       app.innerHTML = `<div class="card" style="text-align:center">
         <div class="row small muted"><span>Diapositiva ${cur} de ${to}</span><span class="spacer"></span><span>Total <b id="tt">0:00</b> / ${fmt(target)}</span></div>
         <div class="slide-num" style="font-size:4rem;margin-top:14px">${cur}</div>
-        ${mode === 'titulos' ? `<h2>${esc(s.title)}</h2>` : '<h2 class="muted">· · ·</h2>'}
+        ${mode === 'titulos' ? `<h2>${esc(s.title)}</h2>` : mode === 'diapos' ? slideImg(s.n, 'max-width:720px;margin:10px auto') : '<h2 class="muted">· · ·</h2>'}
         <div class="timer" id="ts">0:00</div><p class="muted">objetivo ${dur(s)} s</p>
         <div class="bar" id="bar" style="max-width:520px;margin:0 auto"><i></i></div>
         <div id="ib" style="max-width:640px;margin:14px auto 0;text-align:left">${showIdea ? `<div class="idea">${esc(s.idea)}</div>` : ''}</div>
