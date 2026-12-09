@@ -441,13 +441,14 @@
 
 
   /* ---------- AUTOCOMPLETAR (lectura verificada por voz + recuerdo que se rellena solo) ---------- */
-  let aSize = 'pedazo', aGoal = 5;
-  function matchHits(refN, said) {
+  let aSize = 'pedazo', aGoal = 5, aInput = (window.SpeechRecognition || window.webkitSpeechRecognition) ? 'voz' : 'texto';
+  function matchHits(refN, said, prefix) {
     const sn = said.split(/\s+/).map(norm).filter(Boolean); const R = refN.length, H = sn.length;
+    const eq = (a, b) => a && b && (a === b || (prefix && b.length >= 3 && a.startsWith(b)));
     const dp = Array.from({ length: R + 1 }, () => new Uint16Array(H + 1));
-    for (let i = R - 1; i >= 0; i--) for (let j = H - 1; j >= 0; j--) dp[i][j] = (refN[i] && refN[i] === sn[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    for (let i = R - 1; i >= 0; i--) for (let j = H - 1; j >= 0; j--) dp[i][j] = eq(refN[i], sn[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
     const hit = new Array(R).fill(false); let i = 0, j = 0;
-    while (i < R && j < H) { if (refN[i] && refN[i] === sn[j]) { hit[i] = true; i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++; }
+    while (i < R && j < H) { if (eq(refN[i], sn[j])) { hit[i] = true; i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++; }
     refN.forEach((w, k) => { if (!w) hit[k] = true; });
     return hit;
   }
@@ -462,7 +463,7 @@
     const loadPart = () => { words = plain(parts[pi]).split(/\s+/).filter(Boolean); refN = words.map(norm); hint = new Array(words.length).fill(false); voiceHit = new Array(words.length).fill(false); finished = false; };
     loadPart();
     const reads = () => A.reads[pi] || 0;
-    const resetHearing = () => { carry = ''; lastT = ''; voiceHit = new Array(words.length).fill(false); if (rec && listening) { resetting = true; try { rec.abort(); } catch (e) {} } };
+    const resetHearing = () => { const ta = document.getElementById('atype'); if (ta) ta.value = ''; carry = ''; lastT = ''; voiceHit = new Array(words.length).fill(false); if (rec && listening) { resetting = true; try { rec.abort(); } catch (e) {} } };
     const textHTML = () => {
       if (phase === 'leer') return words.map((w, k) => `<span class="${voiceHit[k] ? 'aw-ok' : ''}">${esc(w)}</span>`).join(' ');
       return words.map((w, k) => voiceHit[k] ? `<span class="aw-ok">${esc(w)}</span>` : hint[k] ? `<span class="aw-hint">${esc(w)}</span>` : `<span class="aw-blank" style="width:${Math.max(1.4, w.length * .55)}em"></span>`).join(' ');
@@ -483,27 +484,30 @@
           ${allDone ? `<div class="idea" style="text-align:left;margin-top:14px"><b>¡Diapositiva completa!</b> Ahora pruébala entera: elige «Toda la diapositiva» arriba o ve a <a href="#/recitar/${n}">Recitar</a>.${n < N ? ` <a href="#/autocompleta/${n + 1}">Siguiente diapositiva →</a>` : ''}</div>` : ''}</div>`;
       } else if (phase === 'leer') {
         main = `<div class="card"><div class="row"><span class="pill">Parte ${pi + 1} de ${M}</span><span class="pill ok">Paso 1 · Lectura</span><span class="spacer"></span><span class="dots">${Array.from({ length: aGoal }, (_, k) => `<i class="${k < r ? 'on' : ''}"></i>`).join('')}</span></div>
-          <h3 style="margin-top:10px">Lee la parte en voz alta (${Math.min(r, aGoal)} de ${aGoal} lecturas)</h3>
-          <p class="small muted">${SR ? 'El micrófono marca en verde lo que vas leyendo. Cada vez que completas la lectura, cuenta una y empieza la siguiente.' : 'Tu navegador no tiene reconocimiento de voz: lee en voz alta y pulsa «+1 lectura» cada vez.'}</p>
+          <h3 style="margin-top:10px">${aInput === 'texto' ? 'Léela y escríbela' : 'Lee la parte en voz alta'} (${Math.min(r, aGoal)} de ${aGoal} lecturas)</h3>
+          <p class="small muted">${aInput === 'texto' ? 'Léela en voz alta y escríbela a la vez. Al terminar de escribirla completa, cuenta una lectura y el cuadro se limpia para la siguiente.' : SR ? 'El micrófono marca en verde lo que vas leyendo. Cada vez que completas la lectura, cuenta una y empieza la siguiente.' : 'Tu navegador no tiene reconocimiento de voz: lee en voz alta y pulsa «+1 lectura» cada vez, o usa el modo escrito.'}</p>
           <div class="script" id="atext" style="font-size:1.3rem">${textHTML()}</div>
+          ${aInput === 'texto' ? `<textarea id="atype" class="atype" placeholder="Escríbela aquí mientras la lees…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>` : ''}
           <div class="bar" style="margin-top:12px"><i id="abar" style="width:${pct()}%"></i></div>
-          <div class="row" style="margin-top:12px">${SR ? `<button class="mic ${listening ? 'rec' : ''}" id="amic" aria-label="Micrófono">${listening ? '■' : '🎙'}</button><span class="small muted">${listening ? 'Escuchando…' : 'Toca el micrófono para empezar'}</span>` : ''}
+          <div class="row" style="margin-top:12px">${SR && aInput === 'voz' ? `<button class="mic ${listening ? 'rec' : ''}" id="amic" aria-label="Micrófono">${listening ? '■' : '🎙'}</button><span class="small muted">${listening ? 'Escuchando…' : 'Toca el micrófono para empezar'}</span>` : ''}
             <span class="spacer"></span><button class="btn" id="aplus">+1 lectura</button><button class="btn" id="askip">Ir a autocompletar →</button></div></div>`;
       } else {
         main = `<div class="card"><div class="row"><span class="pill">Parte ${pi + 1} de ${M}</span><span class="pill ok">Paso 2 · Autocompletar</span><span class="spacer"></span><b id="apct">${pct()} %</b></div>
-          <h3 style="margin-top:10px">Dila de memoria: el texto se completa conforme lo dices</h3>
-          <p class="small muted">${SR ? 'Habla con el micrófono encendido. Las palabras aparecen en verde al decirlas; si te atoras, pide la siguiente palabra (sale en amarillo).' : 'Sin reconocimiento de voz: dila en voz alta y usa «Siguiente palabra» para revisar.'}</p>
+          <h3 style="margin-top:10px">${aInput === 'texto' ? 'Escríbela de memoria: el texto se completa conforme escribes' : 'Dila de memoria: el texto se completa conforme lo dices'}</h3>
+          <p class="small muted">${aInput === 'texto' ? 'Escribe la parte de memoria. Cada palabra se completa sola en su lugar en cuanto escribes sus primeras 3 letras (las cortas, completas). Si te atoras, pide la siguiente palabra (sale en amarillo).' : SR ? 'Habla con el micrófono encendido. Las palabras aparecen en verde al decirlas; si te atoras, pide la siguiente palabra (sale en amarillo).' : 'Sin reconocimiento de voz: usa el modo escrito o dila en voz alta y usa «Siguiente palabra» para revisar.'}</p>
           <div class="script" id="atext" style="font-size:1.25rem;line-height:2.1">${textHTML()}</div>
+          ${aInput === 'texto' ? `<textarea id="atype" class="atype" placeholder="Escríbela de memoria: con las primeras 3 letras de cada palabra basta…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>` : ''}
           <div class="bar" style="margin-top:12px"><i id="abar" style="width:${pct()}%"></i></div>
-          <div class="row" style="margin-top:12px">${SR ? `<button class="mic ${listening ? 'rec' : ''}" id="amic" aria-label="Micrófono">${listening ? '■' : '🎙'}</button>` : ''}
-            <button class="btn" id="ahint">Siguiente palabra <span class="kbd">H</span></button><button class="btn" id="aretry">↺ Reintentar</button>
+          <div class="row" style="margin-top:12px">${SR && aInput === 'voz' ? `<button class="mic ${listening ? 'rec' : ''}" id="amic" aria-label="Micrófono">${listening ? '■' : '🎙'}</button>` : ''}
+            <button class="btn" id="ahint">Siguiente palabra <span class="kbd">${aInput === 'texto' ? 'Enter' : 'H'}</span></button><button class="btn" id="aretry">↺ Reintentar</button>
             <span class="spacer"></span><button class="btn" id="aback">← Leer otra vez</button><button class="btn" id="ashow">Mostrar todo</button></div></div>`;
       }
       app.innerHTML = `${slideNav('autocompleta', n)}
         <div class="card" style="padding-bottom:12px">${slideHead(sl)}
-          <p class="small muted" style="margin:.5em 0 0">Primero lees cada parte en voz alta ${aGoal} veces; el micrófono las cuenta. Después el texto se oculta y se va completando solo mientras lo dices de memoria.</p></div>
+          <p class="small muted" style="margin:.5em 0 0">Primero lees cada parte ${aGoal} veces (${aInput === 'texto' ? 'escribiéndola' : 'el micrófono las cuenta'}). Después el texto se oculta y se va completando solo mientras lo ${aInput === 'texto' ? 'escribes' : 'dices'} de memoria.</p></div>
         <div class="levels" style="margin-bottom:12px">
           ${[['frase', 'Frase a frase'], ['pedazo', 'Pedazos (2–3 frases)'], ['diapo', 'Toda la diapositiva']].map(o => `<button data-as="${o[0]}" class="${aSize === o[0] ? 'on' : ''}">${o[1]}</button>`).join('')}
+          <span style="width:14px"></span><button data-ai="voz" class="${aInput === 'voz' ? 'on' : ''}">🎙 Voz</button><button data-ai="texto" class="${aInput === 'texto' ? 'on' : ''}">⌨️ Escrito</button>
           <span style="width:14px"></span>${[3, 5, 7].map(g => `<button data-ag="${g}" class="${aGoal === g ? 'on' : ''}">${g} lecturas</button>`).join('')}</div>
         <div class="dv pv"><div class="dv-l">${slideImg(n)}<div class="card" style="margin-top:12px">${listHTML()}</div></div><div>${main}</div></div>
         ${!SR ? '<p class="small muted">Para que el micrófono cuente tus lecturas, usa Chrome o Edge en computadora o Android. En iPad funciona en Safari si tienes Siri y el dictado activados.</p>' : ''}
@@ -523,11 +527,11 @@
     };
     const process = t => {
       if (finished) return;
-      lastT = t; const hit = matchHits(refN, carry + ' ' + t);
+      lastT = t; const hit = matchHits(refN, carry + ' ' + t, aInput === 'texto' && phase === 'auto');
       if (phase === 'auto') hit.forEach((h, k) => { if (h) voiceHit[k] = true; }); else voiceHit = hit;
       paint();
       const p = pct();
-      if (phase === 'leer' && p >= 75 && !cool) { cool = true; setTimeout(() => cool = false, 1500); countRead(); }
+      if (phase === 'leer' && p >= (aInput === 'texto' ? 100 : 75) && !cool) { cool = true; setTimeout(() => cool = false, 1500); countRead(); }
       else if (phase === 'auto' && p >= 90) completePart();
     };
     const startRec = () => {
@@ -542,6 +546,9 @@
     const bind = () => {
       bindSlideNav('autocompleta', n);
       app.querySelectorAll('[data-as]').forEach(b => b.onclick = () => { stopRec(); aSize = b.dataset.as; autocompleta(n); });
+      app.querySelectorAll('[data-ai]').forEach(b => b.onclick = () => { stopRec(); aInput = b.dataset.ai; autocompleta(n); });
+      const ta = document.getElementById('atype');
+      if (ta) { ta.oninput = () => { carry = ''; process(ta.value); }; ta.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); if (phase === 'auto' && !finished) giveHint(); } }; if (!finished) setTimeout(() => ta.focus({ preventScroll: true }), 30); }
       app.querySelectorAll('[data-ag]').forEach(b => b.onclick = () => { stopRec(); aGoal = +b.dataset.ag; autocompleta(n); });
       app.querySelectorAll('.plist li').forEach(li => li.onclick = () => toPart(+li.dataset.j));
       const $ = id => document.getElementById(id);
@@ -552,7 +559,7 @@
       if ($('aretry')) $('aretry').onclick = () => { hint.fill(false); resetHearing(); draw(); };
       if ($('aback')) $('aback').onclick = () => { phase = 'leer'; A.reads[pi] = Math.max(0, aGoal - 2); save(); resetHearing(); draw(); };
       if ($('ashow')) $('ashow').onclick = () => { words.forEach((_, k) => { if (!voiceHit[k]) hint[k] = true; }); paint(); };
-      if ($('anext')) $('anext').onclick = () => { toPart(pi + 1); if (SR) { startRec(); draw(); } };
+      if ($('anext')) $('anext').onclick = () => { toPart(pi + 1); if (SR && aInput === 'voz') { startRec(); draw(); } };
       if ($('aagain')) $('aagain').onclick = () => { finished = false; phase = 'auto'; hint.fill(false); voiceHit.fill(false); carry = ''; draw(); };
       const prev = cleanup; const off = onKey(e => { if (e.key.toLowerCase() === 'h' && phase === 'auto' && !finished) giveHint(); });
       cleanup = () => { prev && prev(); off(); stopRec(); };

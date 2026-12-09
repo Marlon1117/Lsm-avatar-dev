@@ -148,3 +148,4 @@ main.wide .dv-r .script{font-size:1.02rem}
 .aw-hint{background:var(--warn-soft);color:var(--warn);border-radius:3px;padding:0 2px}
 .aw-blank{display:inline-block;height:1em;border-bottom:2px solid var(--pri);vertical-align:-2px}
 .dots{display:inline-flex;gap:5px}.dots i{width:12px;height:12px;border-radius:50%;background:var(--line)}.dots i.on{background:var(--ok)}
+.atype{min-height:90px;margin-top:12px;font-family:var(--serif);font-size:1.1rem}
