@@ -104,8 +104,8 @@
       a.classList.toggle('on', view === 'tarjetas' ? a.getAttribute('href') === '#/tarjetas/' + arg : v === view);
     });
     const n = clamp(parseInt(arg, 10) || 1, 1, N);
-    const views = { '': home, plan, diapositivas: () => diapositivas(n), escuchar: () => escuchar(n), puntos: () => puntos(n), repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo: () => ensayo(arg), ciencia, ajustes };
-    app.classList.toggle('wide', ['puntos', 'diapositivas', 'escuchar'].includes(view));
+    const views = { '': home, plan, diapositivas: () => diapositivas(n), escuchar: () => escuchar(n), puntos: () => puntos(n), autocompleta: () => autocompleta(n), repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo: () => ensayo(arg), ciencia, ajustes };
+    app.classList.toggle('wide', ['puntos', 'diapositivas', 'escuchar', 'autocompleta'].includes(view));
     (views[view] || home)();
     window.scrollTo(0, 0);
   }
@@ -129,7 +129,7 @@
       <span class="pill">${s.start} – ${s.end} · ${dur(s)} s</span></div>`;
   }
   function methodLinks(n, except) {
-    const m = [['diapositivas', 'Diapositiva + guion'], ['puntos', 'Por puntos'], ['escuchar', 'Escuchar'], ['estudiar', 'Estudiar'], ['desvanecer', 'Pistas que se desvanecen'], ['huecos', 'Huecos'], ['recitar', 'Recitar y comparar']];
+    const m = [['diapositivas', 'Diapositiva + guion'], ['puntos', 'Por puntos'], ['autocompleta', 'Autocompletar'], ['escuchar', 'Escuchar'], ['estudiar', 'Estudiar'], ['desvanecer', 'Pistas que se desvanecen'], ['huecos', 'Huecos'], ['recitar', 'Recitar y comparar']];
     return `<div class="row small">Practicar esta diapositiva con: ${m.filter(x => x[0] !== except).map(x => `<a class="btn sm ghost" href="#/${x[0]}/${n}">${x[1]}</a>`).join('')}</div>`;
   }
 
@@ -148,6 +148,7 @@
     const methods = [
       ['escuchar/1', 'Escuchar la presentación', 'Una voz lee el guion mientras ves las diapositivas, con la frase actual resaltada.', 'Complemento: exposición, no recuperación'],
       ['puntos/1', 'Por puntos', 'Cada diapositiva dividida en partes: lees una, la dices sin mirar y la encadenas con las anteriores.', 'Evidencia alta'],
+      ['autocompleta/1', 'Autocompletar', 'Lees cada parte 5 veces (el micrófono las cuenta) y luego la dices de memoria mientras el texto se completa solo.', 'Evidencia alta'],
       ['repaso', 'Repaso del día', 'Repetición espaciada + práctica de recuperación, mezclando diapositivas, cifras y preguntas.', 'Evidencia alta'],
       ['estudiar/1', 'Estudiar por bloques', 'Una diapositiva a la vez: primero la idea clave, luego el texto. Comprender antes de memorizar.', 'Evidencia alta'],
       ['desvanecer/1', 'Pistas que se desvanecen', 'El texto pierde palabras en 7 niveles hasta que lo dices solo con el título.', 'Evidencia moderada'],
@@ -435,6 +436,128 @@
       });
       cleanup = () => { prev && prev(); off(); speechSynthesis.cancel(); };
     };
+    draw();
+  }
+
+
+  /* ---------- AUTOCOMPLETAR (lectura verificada por voz + recuerdo que se rellena solo) ---------- */
+  let aSize = 'pedazo', aGoal = 5;
+  function matchHits(refN, said) {
+    const sn = said.split(/\s+/).map(norm).filter(Boolean); const R = refN.length, H = sn.length;
+    const dp = Array.from({ length: R + 1 }, () => new Uint16Array(H + 1));
+    for (let i = R - 1; i >= 0; i--) for (let j = H - 1; j >= 0; j--) dp[i][j] = (refN[i] && refN[i] === sn[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    const hit = new Array(R).fill(false); let i = 0, j = 0;
+    while (i < R && j < H) { if (refN[i] && refN[i] === sn[j]) { hit[i] = true; i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++; }
+    refN.forEach((w, k) => { if (!w) hit[k] = true; });
+    return hit;
+  }
+  function autocompleta(n) {
+    const sl = S[n - 1];
+    const parts = aSize === 'diapo' ? [sl.text] : puntosDe(sl, aSize);
+    const M = parts.length; const key = n + ':' + aSize;
+    st.auto = st.auto || {}; const A = st.auto[key] = st.auto[key] || { part: 0, reads: {}, done: {} };
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let pi = Math.min(A.part, M - 1); let phase = (A.reads[pi] || 0) >= aGoal ? 'auto' : 'leer';
+    let words, refN, hint, voiceHit, listening = false, rec = null, carry = '', lastT = '', resetting = false, cool = false, finished = false;
+    const loadPart = () => { words = plain(parts[pi]).split(/\s+/).filter(Boolean); refN = words.map(norm); hint = new Array(words.length).fill(false); voiceHit = new Array(words.length).fill(false); finished = false; };
+    loadPart();
+    const reads = () => A.reads[pi] || 0;
+    const resetHearing = () => { carry = ''; lastT = ''; voiceHit = new Array(words.length).fill(false); if (rec && listening) { resetting = true; try { rec.abort(); } catch (e) {} } };
+    const textHTML = () => {
+      if (phase === 'leer') return words.map((w, k) => `<span class="${voiceHit[k] ? 'aw-ok' : ''}">${esc(w)}</span>`).join(' ');
+      return words.map((w, k) => voiceHit[k] ? `<span class="aw-ok">${esc(w)}</span>` : hint[k] ? `<span class="aw-hint">${esc(w)}</span>` : `<span class="aw-blank" style="width:${Math.max(1.4, w.length * .55)}em"></span>`).join(' ');
+    };
+    const pct = () => { const c = words.filter((_, k) => voiceHit[k] || (phase === 'auto' && hint[k])).length; return Math.round(c / words.length * 100); };
+    const paint = () => {
+      const t = document.getElementById('atext'); if (t) t.innerHTML = textHTML();
+      const b = document.getElementById('abar'); if (b) b.style.width = pct() + '%';
+      const l = document.getElementById('apct'); if (l) l.textContent = pct() + ' %';
+    };
+    const listHTML = () => `<ol class="plist">${parts.map((x, i) => { const r = A.reads[i] || 0; const d = A.done[i]; return `<li class="${d ? 'ok' : i === pi ? 'cur' : ''}" data-j="${i}"><span>${d ? '✓' : i + 1}</span><span style="all:unset;flex:1">${esc(etiqueta(x))}</span><small class="muted">${d ? 'lista' : Math.min(r, aGoal) + '/' + aGoal}</small></li>`; }).join('')}</ol>`;
+    const draw = () => {
+      const r = reads(); const allDone = parts.every((_, i) => A.done[i]);
+      let main;
+      if (finished) {
+        main = `<div class="card" style="text-align:center"><h2>¡Parte ${pi + 1} completa!</h2><p>La dijiste de memoria${hint.some(Boolean) ? ` (con ${hint.filter(Boolean).length} pista${hint.filter(Boolean).length === 1 ? '' : 's'})` : ' sin pistas'}.</p>
+          <div class="row" style="justify-content:center">${pi < M - 1 ? '<button class="btn pri" id="anext">Siguiente parte →</button>' : ''}<button class="btn" id="aagain">Repetir esta parte de memoria</button></div>
+          ${allDone ? `<div class="idea" style="text-align:left;margin-top:14px"><b>¡Diapositiva completa!</b> Ahora pruébala entera: elige «Toda la diapositiva» arriba o ve a <a href="#/recitar/${n}">Recitar</a>.${n < N ? ` <a href="#/autocompleta/${n + 1}">Siguiente diapositiva →</a>` : ''}</div>` : ''}</div>`;
+      } else if (phase === 'leer') {
+        main = `<div class="card"><div class="row"><span class="pill">Parte ${pi + 1} de ${M}</span><span class="pill ok">Paso 1 · Lectura</span><span class="spacer"></span><span class="dots">${Array.from({ length: aGoal }, (_, k) => `<i class="${k < r ? 'on' : ''}"></i>`).join('')}</span></div>
+          <h3 style="margin-top:10px">Lee la parte en voz alta (${Math.min(r, aGoal)} de ${aGoal} lecturas)</h3>
+          <p class="small muted">${SR ? 'El micrófono marca en verde lo que vas leyendo. Cada vez que completas la lectura, cuenta una y empieza la siguiente.' : 'Tu navegador no tiene reconocimiento de voz: lee en voz alta y pulsa «+1 lectura» cada vez.'}</p>
+          <div class="script" id="atext" style="font-size:1.3rem">${textHTML()}</div>
+          <div class="bar" style="margin-top:12px"><i id="abar" style="width:${pct()}%"></i></div>
+          <div class="row" style="margin-top:12px">${SR ? `<button class="mic ${listening ? 'rec' : ''}" id="amic" aria-label="Micrófono">${listening ? '■' : '🎙'}</button><span class="small muted">${listening ? 'Escuchando…' : 'Toca el micrófono para empezar'}</span>` : ''}
+            <span class="spacer"></span><button class="btn" id="aplus">+1 lectura</button><button class="btn" id="askip">Ir a autocompletar →</button></div></div>`;
+      } else {
+        main = `<div class="card"><div class="row"><span class="pill">Parte ${pi + 1} de ${M}</span><span class="pill ok">Paso 2 · Autocompletar</span><span class="spacer"></span><b id="apct">${pct()} %</b></div>
+          <h3 style="margin-top:10px">Dila de memoria: el texto se completa conforme lo dices</h3>
+          <p class="small muted">${SR ? 'Habla con el micrófono encendido. Las palabras aparecen en verde al decirlas; si te atoras, pide la siguiente palabra (sale en amarillo).' : 'Sin reconocimiento de voz: dila en voz alta y usa «Siguiente palabra» para revisar.'}</p>
+          <div class="script" id="atext" style="font-size:1.25rem;line-height:2.1">${textHTML()}</div>
+          <div class="bar" style="margin-top:12px"><i id="abar" style="width:${pct()}%"></i></div>
+          <div class="row" style="margin-top:12px">${SR ? `<button class="mic ${listening ? 'rec' : ''}" id="amic" aria-label="Micrófono">${listening ? '■' : '🎙'}</button>` : ''}
+            <button class="btn" id="ahint">Siguiente palabra <span class="kbd">H</span></button><button class="btn" id="aretry">↺ Reintentar</button>
+            <span class="spacer"></span><button class="btn" id="aback">← Leer otra vez</button><button class="btn" id="ashow">Mostrar todo</button></div></div>`;
+      }
+      app.innerHTML = `${slideNav('autocompleta', n)}
+        <div class="card" style="padding-bottom:12px">${slideHead(sl)}
+          <p class="small muted" style="margin:.5em 0 0">Primero lees cada parte en voz alta ${aGoal} veces; el micrófono las cuenta. Después el texto se oculta y se va completando solo mientras lo dices de memoria.</p></div>
+        <div class="levels" style="margin-bottom:12px">
+          ${[['frase', 'Frase a frase'], ['pedazo', 'Pedazos (2–3 frases)'], ['diapo', 'Toda la diapositiva']].map(o => `<button data-as="${o[0]}" class="${aSize === o[0] ? 'on' : ''}">${o[1]}</button>`).join('')}
+          <span style="width:14px"></span>${[3, 5, 7].map(g => `<button data-ag="${g}" class="${aGoal === g ? 'on' : ''}">${g} lecturas</button>`).join('')}</div>
+        <div class="dv pv"><div class="dv-l">${slideImg(n)}<div class="card" style="margin-top:12px">${listHTML()}</div></div><div>${main}</div></div>
+        ${!SR ? '<p class="small muted">Para que el micrófono cuente tus lecturas, usa Chrome o Edge en computadora o Android. En iPad funciona en Safari si tienes Siri y el dictado activados.</p>' : ''}
+        ${methodLinks(n, 'autocompleta')}`;
+      bind();
+    };
+    const countRead = () => {
+      A.reads[pi] = reads() + 1; logActivity(); save();
+      if (reads() >= aGoal) { toast('¡' + aGoal + ' lecturas! Ahora de memoria.'); phase = 'auto'; }
+      else toast('Lectura ' + reads() + ' de ' + aGoal + ' ✓');
+      resetHearing(); draw();
+    };
+    const completePart = () => {
+      finished = true; A.done[pi] = true; if (pi < M - 1) A.part = pi + 1; save(); logActivity();
+      if (parts.every((_, i) => A.done[i])) { rate('s:' + n, hint.filter(Boolean).length <= words.length * 0.1 ? 2 : 1); st.studied[n] = true; save(); }
+      stopRec(); draw();
+    };
+    const process = t => {
+      if (finished) return;
+      lastT = t; const hit = matchHits(refN, carry + ' ' + t);
+      if (phase === 'auto') hit.forEach((h, k) => { if (h) voiceHit[k] = true; }); else voiceHit = hit;
+      paint();
+      const p = pct();
+      if (phase === 'leer' && p >= 75 && !cool) { cool = true; setTimeout(() => cool = false, 1500); countRead(); }
+      else if (phase === 'auto' && p >= 90) completePart();
+    };
+    const startRec = () => {
+      rec = new SR(); rec.lang = 'es-MX'; rec.continuous = true; rec.interimResults = true;
+      rec.onresult = e => process(Array.from(e.results).map(r => r[0].transcript).join(' '));
+      rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { toast('Permite el micrófono para usar esta función.'); stopRec(); draw(); } };
+      rec.onend = () => { if (!resetting) carry += ' ' + lastT; lastT = ''; resetting = false; if (listening) try { rec.start(); } catch (e) {} };
+      try { rec.start(); listening = true; } catch (e) { toast('No se pudo iniciar el micrófono.'); }
+    };
+    const stopRec = () => { listening = false; if (rec) { try { rec.abort(); } catch (e) {} rec = null; } };
+    const toPart = j => { stopRec(); pi = j; A.part = j; save(); loadPart(); phase = reads() >= aGoal ? 'auto' : 'leer'; carry = ''; draw(); };
+    const bind = () => {
+      bindSlideNav('autocompleta', n);
+      app.querySelectorAll('[data-as]').forEach(b => b.onclick = () => { stopRec(); aSize = b.dataset.as; autocompleta(n); });
+      app.querySelectorAll('[data-ag]').forEach(b => b.onclick = () => { stopRec(); aGoal = +b.dataset.ag; autocompleta(n); });
+      app.querySelectorAll('.plist li').forEach(li => li.onclick = () => toPart(+li.dataset.j));
+      const $ = id => document.getElementById(id);
+      if ($('amic')) $('amic').onclick = () => { if (listening) stopRec(); else { carry = ''; startRec(); } draw(); };
+      if ($('aplus')) $('aplus').onclick = countRead;
+      if ($('askip')) $('askip').onclick = () => { phase = 'auto'; resetHearing(); draw(); };
+      if ($('ahint')) $('ahint').onclick = giveHint;
+      if ($('aretry')) $('aretry').onclick = () => { hint.fill(false); resetHearing(); draw(); };
+      if ($('aback')) $('aback').onclick = () => { phase = 'leer'; A.reads[pi] = Math.max(0, aGoal - 2); save(); resetHearing(); draw(); };
+      if ($('ashow')) $('ashow').onclick = () => { words.forEach((_, k) => { if (!voiceHit[k]) hint[k] = true; }); paint(); };
+      if ($('anext')) $('anext').onclick = () => { toPart(pi + 1); if (SR) { startRec(); draw(); } };
+      if ($('aagain')) $('aagain').onclick = () => { finished = false; phase = 'auto'; hint.fill(false); voiceHit.fill(false); carry = ''; draw(); };
+      const prev = cleanup; const off = onKey(e => { if (e.key.toLowerCase() === 'h' && phase === 'auto' && !finished) giveHint(); });
+      cleanup = () => { prev && prev(); off(); stopRec(); };
+    };
+    const giveHint = () => { const k = words.findIndex((_, i) => !voiceHit[i] && !hint[i]); if (k >= 0) { hint[k] = true; paint(); if (pct() >= 90) completePart(); } };
     draw();
   }
 
