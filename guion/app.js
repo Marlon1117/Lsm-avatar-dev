@@ -249,7 +249,7 @@
     ] },
     { day: 'Mañana · miércoles 9', note: 'Aprende la segunda mitad y ensaya todo.', tasks: [
       { id: 'x1', t: 'Al despertar: repaso del día', d: 'Recupera lo de ayer antes de meter material nuevo. Lo que salga en «Otra vez» repásalo en <b>Solo diapositiva</b>.', mins: 15, links: [['repaso', 'Repaso del día']] },
-      { id: 'x1b', t: 'Ensayo de la primera mitad (1–12), con diapositivas', d: 'Comprueba que lo de ayer sigue firme y en tiempo (objetivo 7:10).', mins: 10, links: [['ensayo/1-12', 'Ensayar 1–12']] },
+      { id: 'x1b', t: 'Ensayo de la primera mitad (1–12), con diapositivas', d: 'Comprueba que lo de ayer sigue firme y en tiempo (objetivo 8:05).', mins: 10, links: [['ensayo/1-12', 'Ensayar 1–12']] },
       blockTask('x2', 2, 45),
       blockTask('x3', 3, 45),
       { id: 'x4', t: 'Cifras clave', d: 'Las 30 tarjetas. Los números son lo que más fácil se confunde.', mins: 10, links: [['tarjetas/cifras', 'Cifras']] },
@@ -661,7 +661,7 @@
       <label class="small"><b>Modo</b><select id="mode"><option value="diapos">Con las diapositivas (como el día real)</option><option value="titulos">Con títulos (idea clave a demanda)</option><option value="ciegas">A ciegas (solo número)</option></select></label>
       <label class="small"><b>Desde la diapositiva</b><select id="from">${S.map(s => `<option value="${s.n}" ${s.n === +pre[1] ? 'selected' : ''}>${s.n}. ${esc(s.title)}</option>`).join('')}</select></label>
       <label class="small"><b>Hasta la diapositiva</b><select id="to">${S.map(s => `<option value="${s.n}" ${s.n === +pre[2] ? 'selected' : ''}>${s.n}. ${esc(s.title)}</option>`).join('')}</select></label>
-    </div><div class="row" style="margin-top:14px"><button class="btn pri" id="start">▶ Empezar ensayo</button><span class="small muted">Si te pasas, recorta primero los detalles de las diapositivas 11, 16 y 23.</span></div></div>
+    </div><div class="row" style="margin-top:14px"><button class="btn pri" id="start">▶ Empezar ensayo</button><span class="small muted">Si te pasas, recorta primero los detalles de las diapositivas 11, 19 y 4.</span></div></div>
     ${hist.length ? `<div class="card"><h3>Ensayos anteriores</h3><table><thead><tr><th>Fecha</th><th>Modo</th><th>Tramo</th><th>Tiempo</th><th>Objetivo</th></tr></thead><tbody>${hist.map(r => `<tr><td>${new Date(r.at).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}</td><td>${({ ciegas: 'A ciegas', diapos: 'Con diapositivas' })[r.mode] || 'Con títulos'}</td><td>${r.from}–${r.to}</td><td><b>${fmt(r.total)}</b></td><td>${fmt(r.target)} <span class="pill ${Math.abs(r.total - r.target) <= 30 ? 'ok' : r.total > r.target ? 'bad' : 'warn'}">${r.total - r.target >= 0 ? '+' : ''}${fmt(r.total - r.target)}</span></td></tr>`).join('')}</tbody></table></div>` : ''}`;
     document.getElementById('start').onclick = () => {
       const mode = document.getElementById('mode').value; let from = +document.getElementById('from').value, to = +document.getElementById('to').value;
@@ -708,7 +708,7 @@
       const tgtDone = done.reduce((a, k) => a + dur(S[k - 1]), 0);
       app.innerHTML = `<div class="card"><h1>${aborted ? 'Ensayo interrumpido' : 'Ensayo terminado'}</h1>
         <div class="row"><span class="score">${fmt(total)}</span><span class="muted">objetivo ${fmt(tgtDone)} · diferencia ${total - tgtDone >= 0 ? '+' : ''}${fmt(total - tgtDone)}</span></div>
-        <p class="small muted">${Math.abs(total - tgtDone) <= 30 ? '¡Dentro de ±30 s del objetivo!' : total > tgtDone ? 'Te pasaste: identifica abajo las diapositivas en rojo y recorta detalles (empieza por la 11, 16 y 23).' : 'Fuiste rápido: revisa que no te comas ideas y haz pausas en la hipótesis (diap. 15).'}</p>
+        <p class="small muted">${Math.abs(total - tgtDone) <= 30 ? '¡Dentro de ±30 s del objetivo!' : total > tgtDone ? 'Te pasaste: identifica abajo las diapositivas en rojo y recorta detalles (empieza por la 11, 19 y 4).' : 'Fuiste rápido: revisa que no te comas ideas y haz pausas en la hipótesis (diap. 15).'}</p>
         <table><thead><tr><th>#</th><th>Diapositiva</th><th>Tuyo</th><th>Guion</th><th>Dif.</th></tr></thead><tbody>${done.map(k => { const d = dur(S[k - 1]); const df = times[k] - d; return `<tr><td>${k}</td><td>${esc(S[k - 1].title)}</td><td>${fmt(times[k])}</td><td>${d} s</td><td><span class="pill ${Math.abs(df) <= 5 ? 'ok' : df > 0 ? 'bad' : 'warn'}">${df >= 0 ? '+' : ''}${Math.round(df)} s</span></td></tr>`; }).join('')}</tbody></table>
         <div class="row" style="margin-top:14px"><a class="btn pri" href="#/ensayo" id="ag">Nuevo ensayo</a><a class="btn" href="#/">Inicio</a></div></div>`;
       document.getElementById('ag').onclick = e => { e.preventDefault(); ensayo(); };
