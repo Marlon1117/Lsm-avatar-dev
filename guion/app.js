@@ -105,6 +105,7 @@
     });
     const n = clamp(parseInt(arg, 10) || 1, 1, N);
     const views = { '': home, plan, diapositivas: () => diapositivas(n), escuchar: () => escuchar(n), puntos: () => puntos(n), repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo: () => ensayo(arg), ciencia, ajustes };
+    app.classList.toggle('wide', ['puntos', 'diapositivas', 'escuchar'].includes(view));
     (views[view] || home)();
     window.scrollTo(0, 0);
   }
@@ -997,5 +998,10 @@
     document.getElementById('rs').onclick = () => { if (confirm('¿Borrar todo tu progreso? No se puede deshacer.')) { st = blank(); save(); toast('Progreso reiniciado'); } };
   }
 
+  app.addEventListener('click', e => {
+    const img = e.target.closest('.sl-img img'); if (!img || e.target.closest('.plist')) return;
+    const ov = document.createElement('div'); ov.className = 'zoom'; ov.innerHTML = `<img src="${img.getAttribute('src')}" alt=""><span>Toca para cerrar</span>`;
+    ov.onclick = () => ov.remove(); document.body.appendChild(ov);
+  });
   route();
 })();
