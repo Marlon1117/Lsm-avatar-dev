@@ -266,6 +266,8 @@
             <label>Velocidad <select id="rt" style="width:auto">${[0.8, 0.9, 1, 1.1, 1.25, 1.5].map(v => `<option value="${v}" ${v === rateV() ? 'selected' : ''}>${v}×</option>`).join('')}</select></label>
             ${vs.length > 1 ? `<label>Voz <select id="vc" style="width:auto;max-width:200px">${vs.map(v => `<option value="${esc(v.voiceURI)}" ${cur && v.voiceURI === cur.voiceURI ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>` : ''}
           </div>
+          ${!vs.length ? `<p class="small" style="text-align:center;color:var(--warn)">Tu dispositivo no reporta voces en español todavía. En iPad: <b>Ajustes → Accesibilidad → Contenido leído → Voces → Español</b> y descarga una voz (por ejemplo, Paulina, de México).</p>` : ''}
+          <p class="small muted" style="text-align:center;margin:6px 0 0">¿No se oye? Sube el volumen y quita el modo silencio; en iPad usa Safari o Chrome.</p>
           <div class="row small" style="margin-top:8px;justify-content:center">
             <label class="row" style="gap:4px"><input type="checkbox" id="au" style="width:auto" ${auto ? 'checked' : ''}> Pasar sola a la siguiente</label>
             <label class="row" style="gap:4px"><input type="checkbox" id="ht" style="width:auto" ${hideText ? 'checked' : ''}> Ocultar texto</label>
@@ -280,17 +282,17 @@
       document.getElementById('pl').onclick = toggle;
       document.getElementById('ep').onclick = () => go(n - 1);
       document.getElementById('en').onclick = () => go(n + 1);
-      document.getElementById('er').onclick = () => { k = 0; if (playing) play(); else mark(); };
+      document.getElementById('er').onclick = () => { k = 0; if (playing) { play(true); } else mark(); };
       document.getElementById('rt').onchange = e => { st.ttsRate = +e.target.value; save(); if (playing) play(); };
       const vc = document.getElementById('vc'); if (vc) vc.onchange = e => { st.voice = e.target.value; save(); if (playing) play(); };
       document.getElementById('au').onchange = e => auto = e.target.checked;
       document.getElementById('ht').onchange = e => { hideText = e.target.checked; document.getElementById('esc').style.cssText = hideText ? 'filter:blur(6px);user-select:none' : ''; };
-      app.querySelectorAll('.snt').forEach(el => el.onclick = () => { k = +el.dataset.i; playing = true; play(); setBtn(); });
+      app.querySelectorAll('.snt').forEach(el => el.onclick = () => { k = +el.dataset.i; playing = true; play(true); setBtn(); });
     };
     const mark = () => { app.querySelectorAll('.snt').forEach(el => el.classList.toggle('on', +el.dataset.i === k && playing)); const on = app.querySelector('.snt.on'); if (on && !hideText) on.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
     const setBtn = () => { const b = document.getElementById('pl'); if (b) b.textContent = playing ? '❚❚ Pausa' : '▶ Reproducir'; };
-    const play = () => {
-      const my = ++sess; speechSynthesis.cancel();
+    const play = gesture => {
+      const my = ++sess; const busy = speechSynthesis.speaking || speechSynthesis.pending; if (busy) speechSynthesis.cancel();
       const ss = sents(S[n - 1]);
       if (k >= ss.length) {
         if (auto && n < N) { setTimeout(() => { if (my === sess && playing) { n++; k = 0; history.replaceState(null, '', '#/escuchar/' + n); draw(); play(); } }, 900); }
@@ -300,11 +302,14 @@
       const txt = plain(ss[k]); if (!txt) { k++; play(); return; }
       const u = new SpeechSynthesisUtterance(txt); u.lang = 'es-MX'; u.rate = rateV(); const v = pickVoice(); if (v) u.voice = v;
       u.onend = () => { if (my !== sess || !playing) return; k++; play(); };
-      u.onerror = e => { if (my !== sess) return; if (e.error !== 'interrupted' && e.error !== 'canceled') { playing = false; setBtn(); toast('No se pudo reproducir la voz.'); } };
-      mark(); setTimeout(() => { if (my === sess) speechSynthesis.speak(u); }, 60);
+      u.onerror = e => { if (my !== sess) return; if (e.error !== 'interrupted' && e.error !== 'canceled') { playing = false; setBtn(); toast('No se pudo reproducir la voz (' + e.error + ').'); } };
+      mark();
+      // En iPad/iPhone la voz solo arranca si speak() ocurre en el mismo toque: sin esperas cuando hay toque
+      if (gesture || !busy) { speechSynthesis.resume(); speechSynthesis.speak(u); }
+      else setTimeout(() => { if (my === sess) { speechSynthesis.resume(); speechSynthesis.speak(u); } }, 120);
     };
-    const toggle = () => { playing = !playing; if (playing) { logActivity(); play(); } else { sess++; speechSynthesis.cancel(); } setBtn(); mark(); };
-    const go = m => { if (m < 1 || m > N) return; n = m; k = 0; history.replaceState(null, '', '#/escuchar/' + n); draw(); if (playing) play(); };
+    const toggle = () => { playing = !playing; if (playing) { logActivity(); play(true); } else { sess++; speechSynthesis.cancel(); } setBtn(); mark(); };
+    const go = m => { if (m < 1 || m > N) return; n = m; k = 0; history.replaceState(null, '', '#/escuchar/' + n); draw(); if (playing) { play(true); } };
     const off = onKey(e => { if (e.key === ' ') { e.preventDefault(); toggle(); } if (e.key === 'ArrowRight') go(n + 1); if (e.key === 'ArrowLeft') go(n - 1); });
     speechSynthesis.onvoiceschanged = () => { if (!playing) draw(); };
     cleanup = () => { off(); sess++; playing = false; speechSynthesis.cancel(); speechSynthesis.onvoiceschanged = null; };
@@ -377,7 +382,7 @@
     if (speechSynthesis.speaking) { speechSynthesis.cancel(); btn.textContent = '🔊 Escuchar'; return; }
     const u = new SpeechSynthesisUtterance(plain(text)); u.lang = 'es-MX'; u.rate = 0.95;
     const v = speechSynthesis.getVoices().find(v => /es[-_]MX/i.test(v.lang)) || speechSynthesis.getVoices().find(v => /^es/i.test(v.lang)); if (v) u.voice = v;
-    u.onend = () => btn.textContent = '🔊 Escuchar'; btn.textContent = '■ Detener'; speechSynthesis.speak(u);
+    u.onend = () => btn.textContent = '🔊 Escuchar'; btn.textContent = '■ Detener'; speechSynthesis.resume(); speechSynthesis.speak(u);
   }
   function estudiar(n) {
     const s = S[n - 1]; const words = plain(s.text).split(/\s+/).length;
