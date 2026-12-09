@@ -104,8 +104,8 @@
       a.classList.toggle('on', view === 'tarjetas' ? a.getAttribute('href') === '#/tarjetas/' + arg : v === view);
     });
     const n = clamp(parseInt(arg, 10) || 1, 1, N);
-    const views = { '': home, plan, diapositivas: () => diapositivas(n), escuchar: () => escuchar(n), puntos: () => puntos(n), autocompleta: () => autocompleta(n), repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo: () => ensayo(arg), ciencia, ajustes };
-    app.classList.toggle('wide', ['puntos', 'diapositivas', 'escuchar', 'autocompleta'].includes(view));
+    const views = { '': gameMap, nivel: () => gameLevel(n), relampago, herramientas: home, plan, diapositivas: () => diapositivas(n), escuchar: () => escuchar(n), puntos: () => puntos(n), autocompleta: () => autocompleta(n), repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo: () => ensayo(arg), ciencia, ajustes };
+    app.classList.toggle('wide', ['puntos', 'diapositivas', 'escuchar', 'autocompleta', 'nivel', 'relampago', ''].includes(view));
     (views[view] || home)();
     window.scrollTo(0, 0);
   }
@@ -162,7 +162,7 @@
     ];
     app.innerHTML = `
     <div class="card" style="background:linear-gradient(135deg,var(--pri-soft),var(--card))">
-      <h1>Tu guion, de memoria y a tiempo</h1>
+      <h1>Herramientas de estudio</h1>
       <p class="muted" style="margin-top:-4px">Hacia la interpretación continua de la LSM mediante un enfoque de bajo costo computacional · 25 diapositivas · 15 minutos</p>
       <div class="row" style="margin:12px 0">
         <label class="small" for="pdate"><b>Fecha de la presentación</b></label>
@@ -568,6 +568,286 @@
     draw();
   }
 
+
+  /* =====================================================================
+     JUEGO POR NIVELES: un nivel por diapositiva
+     Lectura guiada (3 lecturas) → preguntas generadas del guion → vidas
+     ===================================================================== */
+  st.game = st.game || { lv: {}, xp: 0, best: 0 };
+  if (st.sound === undefined) st.sound = true;
+  const READS = 3, LIVES = 3;
+  const STOPW = new Set(('el la los las de del y o u en un una unos unas que se con por para a al es su sus lo como mas más pero esta este estos estas esto son ser hay muy ya no si sí le les me mi nos ese esa eso esos esas entre sobre sin tambien también donde cuando porque cada todo todos toda todas parte otra otro otros otras puede pueden tiene tienen desde hasta hacia segun según cual cuál cuales quien quién mismo misma aun aún solo sólo bien asi así antes despues después luego ahora aqui aquí alli allí cómo qué fue era han ha he hemos sea sean sido ni e tan tanto mientras durante tras ante contra bajo mediante cuya cuyo nuestro nuestra nuestros nuestras').split(' '));
+  const splitW = w => { const m = w.match(/^([«"(¿¡]*)(.*?)([».,;:!?")]*)$/); return m ? [m[1], m[2] || w, m[3]] : ['', w, '']; };
+  const isNumTok = c => /\d/.test(c);
+  const isCand = c => { const nc = norm(c); return nc && (isNumTok(c) || (nc.length >= 6 && !STOPW.has(c.toLowerCase()))); };
+  const partsOf = sl => puntosDe(sl, 'frase').map(p => plain(p)).filter(Boolean);
+  // banco global de palabras clave para distractores
+  const POOL = (() => { const nums = new Set(), words = new Set(), caps = new Set();
+    S.forEach(sl => plain(sl.text).split(/\s+/).forEach(w => { const c = splitW(w)[1]; if (!isCand(c)) return; if (isNumTok(c)) nums.add(c); else if (/^[A-ZÁÉÍÓÚÑ0-9-]{2,}$/.test(c)) caps.add(c); else words.add(c.toLowerCase()); }));
+    return { nums: [...nums], words: [...words], caps: [...caps] }; })();
+  function distractors(correct, k) {
+    const nc = norm(correct); const isNum = isNumTok(correct); const isCaps = /^[A-ZÁÉÍÓÚÑ0-9-]{2,}$/.test(correct) && !isNum;
+    let pool = isNum ? POOL.nums : isCaps ? POOL.caps.concat(POOL.words) : POOL.words;
+    pool = pool.filter(w => norm(w) !== nc && !norm(w).startsWith(nc) && !nc.startsWith(norm(w)));
+    if (!isNum) { const L = correct.length; pool = shuffle(pool).sort((a, b) => Math.abs(a.length - L) - Math.abs(b.length - L)).slice(0, 12); }
+    let out = shuffle(pool).slice(0, k);
+    if (isNum) { // completar con variaciones numéricas plausibles
+      const base = parseFloat(correct.replace(',', '.')); let t = 0;
+      while (out.length < k && t++ < 50 && !isNaN(base)) { const f = [0.5, 0.8, 1.2, 1.5, 2, 10][Math.floor(Math.random() * 6)]; let v = String(Math.round(base * f * (correct.includes('.') ? 10 : 1)) / (correct.includes('.') ? 10 : 1)); if (norm(v) !== nc && !out.includes(v)) out.push(v); }
+    }
+    const cap = /^[A-ZÁÉÍÓÚÑ]/.test(correct) && !isCaps;
+    return out.map(w => (cap && !/^[A-Z0-9-]{2,}$/.test(w)) ? w[0].toUpperCase() + w.slice(1) : (!cap && !/^[A-Z0-9-]{2,}$/.test(w) ? w.toLowerCase() : w));
+  }
+  function clozeOf(part, avoid) { // elige una palabra clave de la frase
+    const ws = part.split(/\s+/); const idx = ws.map((w, i) => isCand(splitW(w)[1]) ? i : -1).filter(i => i >= 0 && !(avoid || []).includes(i));
+    if (!idx.length) return null;
+    const nums = idx.filter(i => isNumTok(ws[i])); const i = (nums.length && Math.random() < 0.6) ? nums[Math.floor(Math.random() * nums.length)] : idx[Math.floor(Math.random() * idx.length)];
+    const [pre, core, post] = splitW(ws[i]);
+    const before = ws.slice(0, i).join(' ') + (i ? ' ' : '') + pre, after = post + (i < ws.length - 1 ? ' ' : '') + ws.slice(i + 1).join(' ');
+    return { core, before, after, i };
+  }
+  const trunc = (t, n) => { const w = t.split(/\s+/); return w.length > n ? w.slice(0, n).join(' ') + '…' : t; };
+  const hl = (part, core) => esc(part).replace(new RegExp('(^|[^\\wáéíóúñ])(' + core.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')(?=[^\\wáéíóúñ]|$)', 'i'), '$1<mark>$2</mark>');
+
+  // ---- generadores de preguntas ----
+  function qCloze(n, part) {
+    const c = clozeOf(part); if (!c) return null; const d = distractors(c.core, 3); if (d.length < 2) return null;
+    const opts = shuffle([c.core, ...d]);
+    return { t: 'mc', tag: isNumTok(c.core) ? 'Cifra' : 'Completa la frase', n, q: `<p class="gq-s">${esc(c.before)}<span class="gblank">?</span>${esc(c.after)}</p>`, opts, a: opts.indexOf(c.core), ex: hl(part, c.core) };
+  }
+  function qType(n, part) {
+    const c = clozeOf(part); if (!c) return null;
+    return { t: 'type', tag: 'Escribe la palabra', n, q: `<p class="gq-s">${esc(c.before)}<span class="gblank">${esc(c.core[0])}${'_'.repeat(Math.max(2, c.core.length - 1))}</span>${esc(c.after)}</p>`, a: c.core, ex: hl(part, c.core) };
+  }
+  function qTF(n, part) {
+    const c = clozeOf(part); if (!c) return null; const truth = Math.random() < 0.5;
+    let shown = part, fake = null;
+    if (!truth) { const d = distractors(c.core, 1)[0]; if (!d) return null; fake = d; shown = c.before + d + c.after; }
+    return { t: 'mc', tag: '¿Así dice tu guion?', n, q: `<p class="gq-s">«${esc(shown)}»</p>`, opts: ['Sí, así lo digo', 'No, algo cambió'], a: truth ? 0 : 1, ex: truth ? esc(part) : `Decía «${esc(fake)}», pero tu guion dice: ${hl(part, c.core)}` };
+  }
+  function qNext(n, parts) {
+    if (parts.length < 3) return null; const i = Math.floor(Math.random() * (parts.length - 1));
+    const others = shuffle(S.filter(x => x.n !== n).flatMap(x => partsOf(x))).slice(0, 2);
+    const correct = parts[i + 1]; const opts = shuffle([correct, ...others].map(x => trunc(x, 16)));
+    return { t: 'mc', tag: '¿Qué dices después?', n, q: `<p class="gq-s">«${esc(trunc(parts[i], 30))}»</p><p class="small muted">¿Cuál es tu siguiente frase?</p>`, opts, a: opts.indexOf(trunc(correct, 16)), ex: esc(correct), long: true };
+  }
+  function qOpen(n, parts) {
+    const cand = [n - 1, n + 1, n - 2, n + 2].filter(m => m >= 1 && m <= N).slice(0, 2).map(m => partsOf(S[m - 1])[0]);
+    const correct = trunc(parts[0], 16); const opts = shuffle([correct, ...cand.map(x => trunc(x, 16))]);
+    return { t: 'mc', tag: 'Arranque', n, q: `<p class="gq-s">¿Con qué frase <b>empiezas</b> esta diapositiva?</p>`, opts, a: opts.indexOf(correct), ex: esc(parts[0]), long: true };
+  }
+  function qIdea(n) {
+    const others = shuffle(S.filter(x => x.n !== n)).slice(0, 2).map(x => x.idea);
+    const opts = shuffle([S[n - 1].idea, ...others]);
+    return { t: 'mc', tag: 'Idea clave', n, q: `<p class="gq-s">¿Cuál es la <b>idea clave</b> de esta diapositiva?</p>`, opts, a: opts.indexOf(S[n - 1].idea), ex: esc(S[n - 1].idea), long: true };
+  }
+  function qNextSlide(n) {
+    if (n >= N) return null; const others = shuffle(S.filter(x => x.n !== n + 1 && x.n !== n)).slice(0, 2).map(x => x.title);
+    const opts = shuffle([S[n].title, ...others]);
+    return { t: 'mc', tag: 'Transición', n, q: `<p class="gq-s">Terminas esta diapositiva. ¿Qué diapositiva <b>sigue</b>?</p>`, opts, a: opts.indexOf(S[n].title), ex: `${n + 1}. ${esc(S[n].title)} — empiezas con: «${esc(trunc(partsOf(S[n])[0], 20))}»` };
+  }
+  function qOrder(n, parts) {
+    if (parts.length < 3) return null; const L = Math.min(4, parts.length); const s0 = Math.floor(Math.random() * (parts.length - L + 1));
+    const seq = parts.slice(s0, s0 + L);
+    return { t: 'order', tag: 'Jefe del nivel: ordena', n, q: `<p class="gq-s">Toca las frases <b>en el orden</b> en que las dices${s0 ? '' : ' (desde el inicio de la diapositiva)'}.</p>`, seq, ex: seq.map((x, i) => `<b>${i + 1}.</b> ${esc(x)}`).join('<br>') };
+  }
+  function levelQuestions(n) {
+    const sl = S[n - 1]; const parts = partsOf(sl); const qs = [];
+    const push = q => { if (q) qs.push(q); };
+    push(qOpen(n, parts));
+    const sh = shuffle(parts.map((p, i) => i));
+    sh.slice(0, 3).forEach(i => push(qCloze(n, parts[i])));
+    push(qTF(n, parts[sh[3 % sh.length]]));
+    push(qNext(n, parts));
+    push(qType(n, parts[sh[4 % sh.length]]));
+    push(qIdea(n));
+    push(qCloze(n, parts[sh[5 % sh.length]]));
+    push(qNextSlide(n));
+    const order = qOrder(n, parts);
+    const mixed = [qs[0], ...shuffle(qs.slice(1))]; if (order) mixed.push(order);
+    return mixed;
+  }
+  function randomQuestion(n) {
+    const parts = partsOf(S[n - 1]); const p = parts[Math.floor(Math.random() * parts.length)];
+    const g = [() => qCloze(n, p), () => qCloze(n, p), () => qTF(n, p), () => qNext(n, parts), () => qType(n, p), () => qIdea(n), () => qOpen(n, parts), () => qNextSlide(n)];
+    for (let t = 0; t < 10; t++) { const q = g[Math.floor(Math.random() * g.length)](); if (q) return q; }
+    return qIdea(n);
+  }
+
+  // ---- efectos ----
+  let AC = null;
+  function beep(ok) {
+    if (!st.sound) return;
+    try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); const t0 = AC.currentTime;
+      (ok ? [[660, 0], [880, 0.09]] : [[180, 0], [140, 0.12]]).forEach(([f, d]) => { const o = AC.createOscillator(), g = AC.createGain(); o.type = ok ? 'sine' : 'square'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t0 + d); g.gain.exponentialRampToValueAtTime(ok ? 0.18 : 0.08, t0 + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.16); o.connect(g).connect(AC.destination); o.start(t0 + d); o.stop(t0 + d + 0.2); });
+    } catch (e) {}
+  }
+  function confetti() {
+    const box = document.createElement('div'); box.className = 'confetti';
+    const cols = ['#0f5c6e', '#2f7d4f', '#e8b45a', '#b33a3a', '#7fcbdb', '#6fcf97'];
+    for (let i = 0; i < 80; i++) { const s = document.createElement('i'); s.style.left = Math.random() * 100 + '%'; s.style.background = cols[i % cols.length]; s.style.animationDelay = Math.random() * 0.6 + 's'; s.style.animationDuration = 1.8 + Math.random() * 1.4 + 's'; box.appendChild(s); }
+    document.body.appendChild(box); setTimeout(() => box.remove(), 3600);
+  }
+  const hearts = l => Array.from({ length: LIVES }, (_, i) => `<span class="heart ${i < l ? '' : 'lost'}">${i < l ? '❤️' : '🤍'}</span>`).join('');
+  const stars = k => '★'.repeat(k) + '<span class="muted">' + '★'.repeat(3 - k) + '</span>';
+  const lvState = n => st.game.lv[n] || { stars: 0, done: false };
+  const nextLevel = () => (S.find(s => !lvState(s.n).done) || S[0]).n;
+
+  // ---- MAPA ----
+  function gameMap() {
+    const done = S.filter(s => lvState(s.n).done).length; const tot = S.reduce((a, s) => a + lvState(s.n).stars, 0); const nx = nextLevel();
+    app.innerHTML = `
+    <div class="ghero card">
+      <div><h1 style="margin:0">Aprende tu guion jugando</h1>
+        <p class="muted" style="margin:.3em 0 0">Un nivel por diapositiva: lees ${READS} veces y luego respondes preguntas con ${LIVES} vidas. Si fallas, pierdes una; si te quedas sin vidas, vuelves a leer.</p></div>
+      <div class="gstats"><div><b>${done}</b><span>de ${N} niveles</span></div><div><b>${tot}</b><span>estrellas</span></div><div><b>${st.game.xp}</b><span>XP</span></div></div>
+      <div class="row" style="gap:10px;margin-top:4px">
+        <a class="btn pri gbig" href="#/nivel/${nx}">${done ? '▶ Continuar' : '▶ Empezar'}: nivel ${nx}</a>
+        <a class="btn gbig" href="#/relampago">⚡ Repaso relámpago${st.game.best ? ` · récord ${st.game.best}` : ''}</a>
+        <button class="btn" id="snd">${st.sound ? '🔊 Sonido' : '🔇 Sin sonido'}</button></div>
+    </div>
+    <div class="gmap">${S.map(s => { const L = lvState(s.n); return `<a class="gnode ${L.done ? 'done' : ''} ${s.n === nx ? 'next' : ''}" href="#/nivel/${s.n}" title="${esc(s.title)}">
+        <span class="gnum">${s.n}</span><span class="gstars">${stars(L.stars)}</span><span class="gtitle">${esc(trunc(s.title, 7))}</span></a>`; }).join('')}</div>
+    <p class="small muted" style="text-align:center">¿Quieres los métodos anteriores (palacio de la memoria, ensayo cronometrado, autocompletar…)? Están en <a href="#/herramientas">Herramientas</a>.</p>`;
+    document.getElementById('snd').onclick = () => { st.sound = !st.sound; save(); gameMap(); };
+  }
+
+  // ---- NIVEL ----
+  function gameLevel(n, retry) {
+    const sl = S[n - 1];
+    let read = retry ? READS - 1 : 0; // al reintentar: una lectura con huecos
+    let lives = LIVES, qs = [], qi = 0, combo = 0, xpGain = 0, total = 0, answered = false, ordPos = 0;
+    const toks = tokens(sl.text); const wIdx = toks.map((t, i) => t.t === 'w' ? i : -1).filter(i => i >= 0);
+    const order = shuffle(wIdx, rng(n * 11 + 5)); const rank = {}; order.forEach((i, k) => rank[i] = k);
+    const nWords = wIdx.length;
+    const shell = (inner, top) => {
+      app.innerHTML = `<div class="gtop"><a class="btn sm" href="#/">✕ Mapa</a><b class="gtt">Nivel ${n} · ${esc(sl.title)}</b><span class="spacer"></span>${top || ''}</div>
+      <div class="glay"><div class="gslide">${slideImg(n)}<p class="small muted" style="margin:.4em 0 0;text-align:center">Toca la diapositiva para verla en grande · ${sl.start}–${sl.end}</p></div><div class="gmain">${inner}</div></div>`;
+    };
+    // fase de lectura
+    const readHTML = () => {
+      const frac = [0, 0.3, 0.6][read];
+      const cut = Math.round(nWords * frac);
+      return toks.map((t, i) => t.t === 'cue' ? `<span class="cue">${esc(t.s)}</span>` : t.t === 'sp' ? ' ' : rank[i] < cut ? esc(t.pre) + `<span class="w-hid fl" data-w="${esc(t.core)}" style="min-width:${Math.max(1.2, t.core.length * .55)}em">${esc(t.core[0])}</span>` + esc(t.post) : esc(t.pre + t.core + t.post)).join('');
+    };
+    const drawRead = () => {
+      const labels = ['Lectura completa', 'Con algunos huecos', 'Con muchos huecos'];
+      const minS = Math.max(6, Math.round(nWords * (read === 0 ? 0.3 : 0.25)));
+      shell(`<div class="card gcard">
+        <div class="row"><span class="pill">Fase 1 · Leer</span><span class="dots">${Array.from({ length: READS }, (_, k) => `<i class="${k < read ? 'on' : ''}"></i>`).join('')}</span><span class="spacer"></span><span class="small muted">Lectura ${read + 1} de ${READS}: ${labels[read]}</span></div>
+        <div class="idea" style="margin-top:12px"><b>Idea clave</b> — ${esc(sl.idea)}</div>
+        <p class="small muted">${read === 0 ? 'Léela en voz alta mirando la diapositiva.' : 'Léela en voz alta completando de memoria. Toca una palabra solo si no te sale.'}</p>
+        <div class="script">${readHTML()}</div>
+        <div class="row" style="margin-top:14px">${read === 0 ? '<button class="btn" id="gtts">🔊 Escuchar</button>' : ''}<span class="spacer"></span>
+          <button class="btn pri gbig gprog" id="gread" disabled><i id="gfill"></i><span>${read < READS - 1 ? 'Ya la leí →' : '¡A jugar! →'}</span></button></div></div>`,
+        `<span class="small muted">${nWords} palabras</span>`);
+      document.querySelectorAll('.w-hid').forEach(el => el.onclick = () => { el.className = 'w-rev'; el.textContent = el.dataset.w; el.style.minWidth = ''; });
+      const tt = document.getElementById('gtts'); if (tt) tt.onclick = e => speak(sl.text, e.target);
+      const btn = document.getElementById('gread'); const fill = document.getElementById('gfill'); const t0 = Date.now();
+      const tick = setInterval(() => { const p = Math.min(1, (Date.now() - t0) / 1000 / minS); if (fill) fill.style.width = p * 100 + '%'; if (p >= 1) { btn.disabled = false; clearInterval(tick); } }, 100);
+      btn.onclick = () => { clearInterval(tick); speechSynthesis.cancel(); read++; if (read >= READS) startGame(); else drawRead(); };
+      const prev = cleanup; cleanup = () => { clearInterval(tick); prev && prev(); };
+    };
+    // fase de juego
+    const startGame = () => { qs = levelQuestions(n); total = qs.length; qi = 0; drawQ(); };
+    const top = () => `<span class="gcombo">${combo >= 3 ? '🔥 ×' + combo : ''}</span><span class="ghearts">${hearts(lives)}</span>`;
+    const drawQ = () => {
+      answered = false; ordPos = 0; const q = qs[qi];
+      let body = '';
+      if (q.t === 'mc') body = `<div class="gopts ${q.long ? 'long' : ''}">${q.opts.map((o, i) => `<button class="gopt" data-i="${i}"${window.__guionDebug && i === q.a ? ' data-ok="1"' : ''}><span class="kbd">${i + 1}</span> ${esc(o)}</button>`).join('')}</div>`;
+      if (q.t === 'type') body = `<div class="row"><input type="text" id="gin"${window.__guionDebug ? ` data-ans="${esc(q.a)}"` : ''} placeholder="Escribe la palabra que falta" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="flex:1;font-size:1.1rem"><button class="btn pri" id="gok">Comprobar</button></div>`;
+      if (q.t === 'order') { q.sh = q.sh || shuffle(q.seq.map((x, i) => i)); body = `<div class="gopts long" id="gord">${q.sh.map(i => `<button class="gopt" data-o="${i}">${esc(trunc(q.seq[i], 14))}</button>`).join('')}</div>`; }
+      shell(`<div class="gprogbar"><i style="width:${qi / total * 100}%"></i></div>
+        <div class="card gcard gin-anim"><span class="pill">${esc(q.tag)}</span>${q.q}${body}<div id="gfb"></div></div>`, top());
+      if (q.t === 'mc') document.querySelectorAll('.gopt').forEach(b => b.onclick = () => answer(+b.dataset.i === q.a, b));
+      if (q.t === 'type') { const inp = document.getElementById('gin'); inp.focus(); const go = () => { if (!inp.value.trim()) return; const a = norm(inp.value), r = norm(q.a); answer(a === r || (r.length >= 6 && lev(a, r) <= 1), inp); }; document.getElementById('gok').onclick = go; inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); if (!answered) go(); else cont(); } }; }
+      if (q.t === 'order') document.querySelectorAll('#gord .gopt').forEach(b => b.onclick = () => {
+        if (answered) return; const i = +b.dataset.o;
+        if (i === ordPos) { b.classList.add('ok'); b.disabled = true; b.insertAdjacentHTML('afterbegin', `<b>${ordPos + 1}.</b> `); ordPos++; beep(true); if (ordPos === q.seq.length) answer(true, null); }
+        else { b.classList.add('shake'); setTimeout(() => b.classList.remove('shake'), 400); answer(false, null, true); }
+      });
+    };
+    const answer = (ok, el, soft) => {
+      const q = qs[qi];
+      if (ok) {
+        answered = true; combo++; const g = 10 * (1 + Math.floor(combo / 3)); xpGain += g; st.game.xp += g; save(); beep(true);
+        if (el) el.classList.add('ok'); document.querySelectorAll('.gopt').forEach(b => b.disabled = true);
+        document.getElementById('gfb').innerHTML = `<div class="gfb ok"><b>¡Correcto! +${g} XP</b>${q.t === 'order' ? '' : `<div class="small">${q.ex}</div>`}<button class="btn pri" id="gnext">Continuar <span class="kbd" style="color:inherit">Enter</span></button></div>`;
+        document.getElementById('gnext').onclick = cont;
+        setTimeout(() => { if (answered && qs[qi] === q && document.getElementById('gnext')) cont(); }, q.t === 'mc' && !q.long ? 1400 : 2600);
+      } else {
+        combo = 0; lives--; beep(false);
+        const h = document.querySelector('.ghearts'); if (h) { h.innerHTML = hearts(lives); h.classList.add('shake'); }
+        if (soft && lives > 0) { toast('Esa no va ahí · −1 vida'); return; } // en ordenar sigues intentando
+        answered = true; if (el) el.classList.add('bad');
+        if (q.t === 'mc') document.querySelectorAll('.gopt').forEach(b => { b.disabled = true; if (+b.dataset.i === q.a) b.classList.add('ok'); });
+        if (lives <= 0) { setTimeout(gameOver, 900); document.getElementById('gfb').innerHTML = `<div class="gfb bad"><b>Sin vidas…</b><div class="small">${q.ex}</div></div>`; return; }
+        qs.push(Object.assign({}, q, { sh: null })); total = qs.length; // vuelve a salir al final
+        document.getElementById('gfb').innerHTML = `<div class="gfb bad"><b>−1 vida.</b> ${q.t === 'type' ? `Era «${esc(q.a)}». ` : ''}Así dice tu guion:<div class="small" style="margin-top:4px">${q.ex}</div><button class="btn pri" id="gnext">Entendido, sigo <span class="kbd" style="color:inherit">Enter</span></button></div>`;
+        document.getElementById('gnext').onclick = cont;
+      }
+    };
+    const cont = () => { if (!answered) return; qi++; if (qi >= qs.length) win(); else drawQ(); };
+    const gameOver = () => {
+      shell(`<div class="card gcard" style="text-align:center"><div style="font-size:3rem">💔</div><h2>Te quedaste sin vidas</h2>
+        <p>No pasa nada: así se aprende. Vuelve a leer la diapositiva (una lectura con huecos) e inténtalo otra vez.</p>
+        <div class="row" style="justify-content:center"><button class="btn pri gbig" id="gretry">↺ Releer y reintentar</button><a class="btn" href="#/">Mapa</a></div></div>`, hearts(0));
+      document.getElementById('gretry').onclick = () => gameLevel(n, true);
+    };
+    const win = () => {
+      const k = lives; const L = lvState(n); st.game.lv[n] = { stars: Math.max(L.stars, k), done: true }; st.studied[n] = true;
+      st.game.xp += 20 * k; save(); rate('s:' + n, k >= 2 ? 2 : 1); confetti(); beep(true);
+      shell(`<div class="card gcard" style="text-align:center"><div class="gbigstars">${stars(k)}</div><h2>¡Nivel ${n} superado!</h2>
+        <p>${k === 3 ? '¡Perfecto, sin perder vidas!' : k === 2 ? 'Muy bien, casi perfecto.' : 'Lo lograste. Repítelo más tarde para ganar más estrellas.'} Ganaste <b>${xpGain + 20 * k} XP</b>.</p>
+        <p class="small muted">Antes de seguir, di la diapositiva completa en voz alta mirando solo la imagen.</p>
+        <div class="row" style="justify-content:center">${n < N ? `<a class="btn pri gbig" href="#/nivel/${n + 1}">Siguiente nivel: ${n + 1} →</a>` : '<a class="btn pri gbig" href="#/relampago">⚡ Repaso relámpago</a>'}
+          <button class="btn" id="gagain">Repetir nivel</button><a class="btn" href="#/">Mapa</a></div></div>`, hearts(k));
+      document.getElementById('gagain').onclick = () => gameLevel(n, true);
+    };
+    const off = onKey(e => {
+      if (e.key === 'Enter' && answered) { e.preventDefault(); cont(); return; }
+      const q = qs[qi]; if (!answered && q && q.t === 'mc' && /^[1-4]$/.test(e.key)) { const b = document.querySelector(`.gopt[data-i="${+e.key - 1}"]`); if (b) b.click(); }
+    });
+    cleanup = () => { off(); speechSynthesis.cancel(); };
+    drawRead();
+  }
+  function lev(a, b) { const m = a.length, n2 = b.length; const d = Array.from({ length: m + 1 }, (_, i) => [i]); for (let j = 1; j <= n2; j++) d[0][j] = j; for (let i = 1; i <= m; i++) for (let j = 1; j <= n2; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[m][n2]; }
+
+  // ---- REPASO RELÁMPAGO ----
+  function relampago() {
+    const pool = S.filter(s => lvState(s.n).done).map(s => s.n); const src = pool.length ? pool : S.map(s => s.n);
+    let lives = LIVES, score = 0, combo = 0, q = null, answered = false;
+    const draw = () => {
+      answered = false; const n = src[Math.floor(Math.random() * src.length)]; q = randomQuestion(n); if (q.t === 'order') q = qIdea(n);
+      const body = q.t === 'mc' ? `<div class="gopts ${q.long ? 'long' : ''}">${q.opts.map((o, i) => `<button class="gopt" data-i="${i}"><span class="kbd">${i + 1}</span> ${esc(o)}</button>`).join('')}</div>`
+        : `<div class="row"><input type="text" id="gin" placeholder="Escribe la palabra que falta" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="flex:1;font-size:1.1rem"><button class="btn pri" id="gok">Comprobar</button></div>`;
+      app.innerHTML = `<div class="gtop"><a class="btn sm" href="#/">✕ Mapa</a><b class="gtt">⚡ Repaso relámpago · ${pool.length ? 'niveles superados' : 'todas las diapositivas'}</b><span class="spacer"></span><span class="gcombo">${combo >= 3 ? '🔥 ×' + combo : ''}</span><b>${score} pts</b><span class="ghearts">${hearts(lives)}</span></div>
+        <div class="glay"><div class="gslide">${slideImg(n)}<p class="small muted" style="text-align:center;margin:.4em 0 0">Diapositiva ${n} · ${esc(S[n - 1].title)}</p></div>
+        <div class="gmain"><div class="card gcard gin-anim"><span class="pill">${esc(q.tag)}</span>${q.q}${body}<div id="gfb"></div></div></div></div>`;
+      if (q.t === 'mc') document.querySelectorAll('.gopt').forEach(b => b.onclick = () => ans(+b.dataset.i === q.a, b));
+      else { const inp = document.getElementById('gin'); inp.focus(); const go = () => { if (!inp.value.trim()) return; const a = norm(inp.value), r = norm(q.a); ans(a === r || (r.length >= 6 && lev(a, r) <= 1), inp); }; document.getElementById('gok').onclick = go; inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); if (!answered) go(); else next(); } }; }
+    };
+    const ans = (ok, el) => {
+      answered = true; document.querySelectorAll('.gopt').forEach(b => { b.disabled = true; if (q.t === 'mc' && +b.dataset.i === q.a) b.classList.add('ok'); });
+      if (ok) { combo++; const g = 10 * (1 + Math.floor(combo / 3)); score += g; st.game.xp += g; save(); beep(true); if (el) el.classList.add('ok');
+        document.getElementById('gfb').innerHTML = `<div class="gfb ok"><b>¡Bien! +${g}</b></div>`; setTimeout(() => { if (answered) next(); }, 900); }
+      else { combo = 0; lives--; beep(false); if (el) el.classList.add('bad'); const h = document.querySelector('.ghearts'); h.innerHTML = hearts(lives); h.classList.add('shake');
+        document.getElementById('gfb').innerHTML = `<div class="gfb bad"><b>−1 vida.</b> ${q.t === 'type' ? `Era «${esc(q.a)}». ` : ''}<div class="small">${q.ex}</div><button class="btn pri" id="gnext">${lives > 0 ? 'Sigo' : 'Ver resultado'} <span class="kbd" style="color:inherit">Enter</span></button></div>`;
+        document.getElementById('gnext').onclick = next; }
+    };
+    const next = () => { if (!answered) return; if (lives <= 0) return over(); draw(); };
+    const over = () => {
+      const rec = score > (st.game.best || 0); if (rec) { st.game.best = score; save(); confetti(); }
+      app.innerHTML = `<div class="card gcard" style="text-align:center;max-width:560px;margin:30px auto"><div style="font-size:3rem">${rec ? '🏆' : '⚡'}</div><h2>${score} puntos</h2><p>${rec ? '¡Nuevo récord!' : 'Récord: ' + st.game.best}</p>
+        <div class="row" style="justify-content:center"><button class="btn pri gbig" id="gre">Otra vez</button><a class="btn" href="#/">Mapa</a></div></div>`;
+      document.getElementById('gre').onclick = relampago;
+    };
+    const off = onKey(e => { if (e.key === 'Enter' && answered) { e.preventDefault(); next(); } if (!answered && q && q.t === 'mc' && /^[1-4]$/.test(e.key)) { const b = document.querySelector(`.gopt[data-i="${+e.key - 1}"]`); if (b) b.click(); } });
+    cleanup = () => off();
+    draw();
+  }
+
+  window.__guionTest = { levelQuestions, randomQuestion };
   /* ---------- PLAN INTENSIVO ---------- */
   const BLOCKS = [[1, 6, 'Introducción, términos y visión por computadora'], [7, 12, 'Costo, antecedentes, problema, justificación y LGAC1'], [13, 18, 'Objetivos, alcance, hipótesis, marco y método'], [19, 25, 'Enfoque, instrumentos, cronograma, mapeo y cierre']];
   const blockTask = (id, b, mins) => ({ id, t: `Aprender el bloque ${b + 1}: diapositivas ${BLOCKS[b][0]}–${BLOCKS[b][1]}`, d: `${BLOCKS[b][2]}. Para cada diapositiva: <b>Diapositiva + guion</b> (léela en voz alta 2 veces) → <b>Pistas</b> hasta el nivel 6 → <b>Solo diapositiva</b>. Al final, ensaya el bloque completo con cronómetro.`, mins, block: b });
