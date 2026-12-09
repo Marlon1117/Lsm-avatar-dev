@@ -104,7 +104,7 @@
       a.classList.toggle('on', view === 'tarjetas' ? a.getAttribute('href') === '#/tarjetas/' + arg : v === view);
     });
     const n = clamp(parseInt(arg, 10) || 1, 1, N);
-    const views = { '': home, plan, diapositivas: () => diapositivas(n), repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo: () => ensayo(arg), ciencia, ajustes };
+    const views = { '': home, plan, diapositivas: () => diapositivas(n), escuchar: () => escuchar(n), repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo: () => ensayo(arg), ciencia, ajustes };
     (views[view] || home)();
     window.scrollTo(0, 0);
   }
@@ -128,7 +128,7 @@
       <span class="pill">${s.start} – ${s.end} · ${dur(s)} s</span></div>`;
   }
   function methodLinks(n, except) {
-    const m = [['diapositivas', 'Diapositiva + guion'], ['estudiar', 'Estudiar'], ['desvanecer', 'Pistas que se desvanecen'], ['huecos', 'Huecos'], ['recitar', 'Recitar y comparar']];
+    const m = [['diapositivas', 'Diapositiva + guion'], ['escuchar', 'Escuchar'], ['estudiar', 'Estudiar'], ['desvanecer', 'Pistas que se desvanecen'], ['huecos', 'Huecos'], ['recitar', 'Recitar y comparar']];
     return `<div class="row small">Practicar esta diapositiva con: ${m.filter(x => x[0] !== except).map(x => `<a class="btn sm ghost" href="#/${x[0]}/${n}">${x[1]}</a>`).join('')}</div>`;
   }
 
@@ -145,10 +145,11 @@
     else if (dl <= 4) plan = `<b>Faltan ${dl} días:</b> prioriza recuperar sin mirar. Cada día: repaso del día, 2 ensayos completos (uno «a ciegas») y las preguntas del comité.`;
     else plan = `<b>Faltan ${dl} días:</b> estudia unas ${Math.ceil(N / Math.max(1, dl - 3))} diapositivas nuevas por día (comprender → pistas → recitar) y haz el repaso del día. Deja los últimos 3 días para ensayos completos.`;
     const methods = [
+      ['escuchar/1', 'Escuchar la presentación', 'Una voz lee el guion mientras ves las diapositivas, con la frase actual resaltada.', 'Complemento: exposición, no recuperación'],
       ['repaso', 'Repaso del día', 'Repetición espaciada + práctica de recuperación, mezclando diapositivas, cifras y preguntas.', 'Evidencia alta'],
       ['estudiar/1', 'Estudiar por bloques', 'Una diapositiva a la vez: primero la idea clave, luego el texto. Comprender antes de memorizar.', 'Evidencia alta'],
       ['desvanecer/1', 'Pistas que se desvanecen', 'El texto pierde palabras en 7 niveles hasta que lo dices solo con el título.', 'Evidencia moderada'],
-      ['huecos/1', 'Completar huecos', 'Escribe las cifras y términos clave que faltan. Recuperación con retroalimentación.', 'Evidencia alta'],
+      ['huecos/1', 'Completar huecos', 'Huecos aleatorios o en términos clave; tú los llenas. Recuperación con retroalimentación.', 'Evidencia alta'],
       ['recitar/1', 'Recitar y comparar', 'Dilo en voz alta con el micrófono; la app marca lo que omitiste.', 'Evidencia alta'],
       ['orden', 'Orden de diapositivas', 'Reconstruye la secuencia y practica las transiciones.', 'Evidencia alta'],
       ['palacio', 'Palacio de la memoria', 'Coloca cada diapositiva en un lugar de un recorrido que conoces.', 'Evidencia alta (meta-análisis)'],
@@ -236,6 +237,80 @@
     }
   }
 
+
+  /* ---------- ESCUCHAR LA PRESENTACIÓN ---------- */
+  function esVoices() { return ('speechSynthesis' in window) ? speechSynthesis.getVoices().filter(v => /^es/i.test(v.lang)) : []; }
+  function pickVoice() {
+    const vs = esVoices(); return vs.find(v => v.voiceURI === st.voice) || vs.find(v => /es[-_]MX/i.test(v.lang)) || vs.find(v => /es[-_]US/i.test(v.lang)) || vs[0] || null;
+  }
+  function escuchar(n0) {
+    if (!('speechSynthesis' in window)) { app.innerHTML = '<div class="card">Tu navegador no puede leer en voz alta. Prueba con Chrome, Edge o Safari.</div>'; return; }
+    let n = n0, k = 0, playing = false, sess = 0, hideText = false, auto = true;
+    const rateV = () => +(st.ttsRate || 1);
+    const sents = sl => sl.text.split(/(?<=[.?!])\s+(?=\S)/).map(x => x.trim()).filter(x => x);
+    const draw = () => {
+      const sl = S[n - 1]; const ss = sents(sl); const vs = esVoices(); const cur = pickVoice();
+      app.innerHTML = `<h1 style="margin-bottom:4px">Escuchar la presentación</h1>
+      <p class="muted" style="margin-top:0">Una voz lee tu guion mientras ves cada diapositiva, con la frase actual resaltada. Úsalo para conocer el recorrido completo o para repasar mientras haces otra cosa; para memorizar, alterna con los métodos de recuperación.</p>
+      <div class="dv">
+        <div class="dv-l">${slideImg(n)}
+          <div class="bar" style="margin-top:10px"><i style="width:${(n - 1) / N * 100}%"></i></div>
+          <div class="row small muted" style="margin-top:6px"><span>Diapositiva ${n} de ${N} · ${sl.start} – ${sl.end}</span><span class="spacer"></span>${n < N ? `<span>Sigue: ${esc(S[n].title)}</span>` : ''}</div>
+          <div class="row" style="margin-top:12px;justify-content:center">
+            <button class="btn" id="ep">⏮</button>
+            <button class="btn pri" id="pl" style="min-width:130px;justify-content:center">${playing ? '❚❚ Pausa' : '▶ Reproducir'}</button>
+            <button class="btn" id="en">⏭</button>
+            <button class="btn" id="er" title="Repetir la diapositiva">↺</button>
+          </div>
+          <div class="row small" style="margin-top:12px;justify-content:center">
+            <label>Velocidad <select id="rt" style="width:auto">${[0.8, 0.9, 1, 1.1, 1.25, 1.5].map(v => `<option value="${v}" ${v === rateV() ? 'selected' : ''}>${v}×</option>`).join('')}</select></label>
+            ${vs.length > 1 ? `<label>Voz <select id="vc" style="width:auto;max-width:200px">${vs.map(v => `<option value="${esc(v.voiceURI)}" ${cur && v.voiceURI === cur.voiceURI ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>` : ''}
+          </div>
+          <div class="row small" style="margin-top:8px;justify-content:center">
+            <label class="row" style="gap:4px"><input type="checkbox" id="au" style="width:auto" ${auto ? 'checked' : ''}> Pasar sola a la siguiente</label>
+            <label class="row" style="gap:4px"><input type="checkbox" id="ht" style="width:auto" ${hideText ? 'checked' : ''}> Ocultar texto</label>
+          </div>
+        </div>
+        <div class="dv-r card">${slideHead(sl)}
+          <div class="idea"><b>Idea clave</b> — ${esc(sl.idea)}</div>
+          <div class="script" id="esc" style="${hideText ? 'filter:blur(6px);user-select:none' : ''}">${ss.map((x, i) => `<span class="snt" data-i="${i}">${renderScript(x)}</span>`).join(' ')}</div>
+          <p class="small muted">Toca una frase para escucharla desde ahí. <span class="kbd">Espacio</span> reproduce o pausa; <span class="kbd">←</span> <span class="kbd">→</span> cambian de diapositiva.</p>
+        </div></div>`;
+      mark();
+      document.getElementById('pl').onclick = toggle;
+      document.getElementById('ep').onclick = () => go(n - 1);
+      document.getElementById('en').onclick = () => go(n + 1);
+      document.getElementById('er').onclick = () => { k = 0; if (playing) play(); else mark(); };
+      document.getElementById('rt').onchange = e => { st.ttsRate = +e.target.value; save(); if (playing) play(); };
+      const vc = document.getElementById('vc'); if (vc) vc.onchange = e => { st.voice = e.target.value; save(); if (playing) play(); };
+      document.getElementById('au').onchange = e => auto = e.target.checked;
+      document.getElementById('ht').onchange = e => { hideText = e.target.checked; document.getElementById('esc').style.cssText = hideText ? 'filter:blur(6px);user-select:none' : ''; };
+      app.querySelectorAll('.snt').forEach(el => el.onclick = () => { k = +el.dataset.i; playing = true; play(); setBtn(); });
+    };
+    const mark = () => { app.querySelectorAll('.snt').forEach(el => el.classList.toggle('on', +el.dataset.i === k && playing)); const on = app.querySelector('.snt.on'); if (on && !hideText) on.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+    const setBtn = () => { const b = document.getElementById('pl'); if (b) b.textContent = playing ? '❚❚ Pausa' : '▶ Reproducir'; };
+    const play = () => {
+      const my = ++sess; speechSynthesis.cancel();
+      const ss = sents(S[n - 1]);
+      if (k >= ss.length) {
+        if (auto && n < N) { setTimeout(() => { if (my === sess && playing) { n++; k = 0; history.replaceState(null, '', '#/escuchar/' + n); draw(); play(); } }, 900); }
+        else { playing = false; k = 0; setBtn(); mark(); if (n === N) toast('Fin de la presentación'); }
+        return;
+      }
+      const txt = plain(ss[k]); if (!txt) { k++; play(); return; }
+      const u = new SpeechSynthesisUtterance(txt); u.lang = 'es-MX'; u.rate = rateV(); const v = pickVoice(); if (v) u.voice = v;
+      u.onend = () => { if (my !== sess || !playing) return; k++; play(); };
+      u.onerror = e => { if (my !== sess) return; if (e.error !== 'interrupted' && e.error !== 'canceled') { playing = false; setBtn(); toast('No se pudo reproducir la voz.'); } };
+      mark(); setTimeout(() => { if (my === sess) speechSynthesis.speak(u); }, 60);
+    };
+    const toggle = () => { playing = !playing; if (playing) { logActivity(); play(); } else { sess++; speechSynthesis.cancel(); } setBtn(); mark(); };
+    const go = m => { if (m < 1 || m > N) return; n = m; k = 0; history.replaceState(null, '', '#/escuchar/' + n); draw(); if (playing) play(); };
+    const off = onKey(e => { if (e.key === ' ') { e.preventDefault(); toggle(); } if (e.key === 'ArrowRight') go(n + 1); if (e.key === 'ArrowLeft') go(n - 1); });
+    speechSynthesis.onvoiceschanged = () => { if (!playing) draw(); };
+    cleanup = () => { off(); sess++; playing = false; speechSynthesis.cancel(); speechSynthesis.onvoiceschanged = null; };
+    draw();
+  }
+
   /* ---------- PLAN INTENSIVO ---------- */
   const BLOCKS = [[1, 6, 'Introducción, términos y visión por computadora'], [7, 12, 'Costo, antecedentes, problema, justificación y LGAC1'], [13, 18, 'Objetivos, alcance, hipótesis, marco y método'], [19, 25, 'Enfoque, instrumentos, cronograma, mapeo y cierre']];
   const blockTask = (id, b, mins) => ({ id, t: `Aprender el bloque ${b + 1}: diapositivas ${BLOCKS[b][0]}–${BLOCKS[b][1]}`, d: `${BLOCKS[b][2]}. Para cada diapositiva: <b>Diapositiva + guion</b> (léela en voz alta 2 veces) → <b>Pistas</b> hasta el nivel 6 → <b>Solo diapositiva</b>. Al final, ensaya el bloque completo con cronómetro.`, mins, block: b });
@@ -244,7 +319,7 @@
   const PLAN = [
     { day: 'Hoy · martes 8 (noche)', note: 'Ya es tarde: lo más útil ahora es dormir bien para empezar mañana con la mente fresca. No estudies más hoy.', tasks: [] },
     { day: 'Miércoles 9 · todo el día', note: 'Mañana: aprender los 4 bloques. Tarde: unir, reforzar lo débil y ensayar. Noche: un ensayo a ciegas y dormir. Las pausas son parte del plan.', tasks: [
-      T('w01', '8:00', 'Vista general: las 25 ideas clave', 'En <b>Diapositivas → Todas</b>, recorre cada imagen y lee su idea clave. Así sabes a dónde va todo antes de memorizar el detalle.', 15, { links: [['diapositivas/1', 'Diapositivas']] }),
+      T('w01', '8:00', 'Vista general: escucha la presentación completa', 'En <b>Escuchar</b>, reproduce las 25 diapositivas (15 min a 1×) mirando las imágenes. Así conoces el recorrido antes de memorizar el detalle.', 15, { links: [['escuchar/1', 'Escuchar']] }),
       BT('w02', '8:15', 0, 60),
       T('w03', '9:15', 'Pausa', 'Levántate, toma agua, no repases.', 10),
       BT('w04', '9:25', 1, 60),
@@ -390,8 +465,14 @@
 
   /* ---------- HUECOS ---------- */
   const STOP = new Set('para porque donde cuando entre sobre desde hasta tiene tienen puede pueden estos estas otros otras todos todas ellos ellas mismo misma cómo como siguiente después además también enseguida ahora entonces'.split(' '));
+  let hOpt = { mode: 'aleatorio', dens: 0.25, seed: 1 };
   function clozeTargets(s) {
     const toks = tokens(s.text); const cand = [];
+    if (hOpt.mode === 'aleatorio') {
+      const ws = toks.map((t, i) => (t.t === 'w' && norm(t.core).length >= 2) ? i : -1).filter(i => i >= 0);
+      const k = Math.max(3, Math.round(ws.length * hOpt.dens));
+      return { toks, set: new Set(shuffle(ws, rng(s.n * 31 + hOpt.seed * 977)).slice(0, k)) };
+    }
     toks.forEach((t, i) => {
       if (t.t !== 'w') return; const c = t.core; const nc = norm(c);
       if (!nc) return;
@@ -414,7 +495,11 @@
     }).join('');
     app.innerHTML = `${slideNav('huecos', n)}
     <div class="card">${slideHead(s)}
-      <p class="small muted">Escribe lo que falta (cifras, nombres y términos clave). No importan acentos ni mayúsculas. <span class="kbd">Enter</span> pasa al siguiente hueco.</p>
+      <div class="levels" style="margin-top:10px">
+        ${[['clave', 0, 'Términos clave'], ['aleatorio', 0.15, 'Aleatorio 15 %'], ['aleatorio', 0.25, 'Aleatorio 25 %'], ['aleatorio', 0.4, 'Aleatorio 40 %'], ['aleatorio', 0.6, 'Aleatorio 60 %']].map(o => `<button data-hm="${o[0]}" data-hd="${o[1]}" class="${hOpt.mode === o[0] && (o[0] === 'clave' || hOpt.dens === o[1]) ? 'on' : ''}">${o[2]}</button>`).join('')}
+        ${hOpt.mode === 'aleatorio' ? '<button id="dice">🎲 Nuevos huecos</button>' : ''}
+      </div>
+      <p class="small muted">${hOpt.mode === 'aleatorio' ? 'Cada vez que pulsas 🎲 salen huecos distintos en cualquier parte del texto.' : 'Huecos fijos en cifras, nombres y términos clave.'} Escribe lo que falta; no importan acentos ni mayúsculas. <span class="kbd">Enter</span> pasa al siguiente hueco y toca un hueco dos veces para ver su respuesta.</p>
       <div class="script" style="margin-top:12px">${html}</div>
       <div class="row" style="margin-top:16px"><button class="btn pri" id="chk">Revisar</button><button class="btn" id="sol">Ver respuestas</button><button class="btn" id="clr">Reiniciar</button><span class="spacer"></span><span id="res"></span></div>
     </div>${methodLinks(n, 'huecos')}`;
@@ -422,8 +507,11 @@
     const ins = [...document.querySelectorAll('input.cloze')];
     ins.forEach((el, k) => el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); (ins[k + 1] || document.getElementById('chk')).focus(); } }));
     if (ins[0]) ins[0].focus();
+    ins.forEach(el => el.addEventListener('dblclick', () => { el.value = el.dataset.a; el.dataset.shown = '1'; el.classList.add('bad'); }));
+    app.querySelectorAll('[data-hm]').forEach(b => b.onclick = () => { hOpt.mode = b.dataset.hm; if (b.dataset.hm === 'aleatorio') hOpt.dens = +b.dataset.hd; hOpt.seed++; huecos(n); });
+    const dice = document.getElementById('dice'); if (dice) dice.onclick = () => { hOpt.seed++; huecos(n); };
     document.getElementById('chk').onclick = () => {
-      let ok = 0; ins.forEach(el => { const good = norm(el.value) === norm(el.dataset.a); el.classList.toggle('ok', good); el.classList.toggle('bad', !good); if (good) ok++; });
+      let ok = 0; ins.forEach(el => { const good = !el.dataset.shown && norm(el.value) === norm(el.dataset.a); el.classList.toggle('ok', good); el.classList.toggle('bad', !good); if (good) ok++; });
       const pct = Math.round(ok / ins.length * 100);
       document.getElementById('res').innerHTML = `<b>${ok}/${ins.length}</b> (${pct} %)`;
       rate('s:' + n, pct >= 95 ? 3 : pct >= 80 ? 2 : pct >= 55 ? 1 : 0);
@@ -431,6 +519,7 @@
     };
     document.getElementById('sol').onclick = () => ins.forEach(el => { if (!el.classList.contains('ok')) { el.value = el.dataset.a; el.classList.add('bad'); } });
     document.getElementById('clr').onclick = () => huecos(n);
+    if (hOpt.mode === 'aleatorio') document.getElementById('clr').textContent = 'Borrar respuestas';
   }
 
   /* ---------- RECITAR Y COMPARAR ---------- */

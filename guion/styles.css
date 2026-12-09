@@ -120,3 +120,7 @@ th{color:var(--muted);font-weight:600;font-size:.8rem;text-transform:uppercase;l
 .task .row{margin-left:30px}
 .task.done label b{text-decoration:line-through;color:var(--muted)}
 @media (max-width:860px){.dv{grid-template-columns:1fr}.dv-l{position:static}}
+
+.snt{cursor:pointer;border-radius:4px;transition:background .2s}
+.snt:hover{background:var(--pri-soft)}
+.snt.on{background:var(--warn-soft);box-shadow:0 0 0 3px var(--warn-soft)}
