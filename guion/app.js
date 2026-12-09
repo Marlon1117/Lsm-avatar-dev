@@ -104,7 +104,7 @@
       a.classList.toggle('on', view === 'tarjetas' ? a.getAttribute('href') === '#/tarjetas/' + arg : v === view);
     });
     const n = clamp(parseInt(arg, 10) || 1, 1, N);
-    const views = { '': home, plan, diapositivas: () => diapositivas(n), escuchar: () => escuchar(n), repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo: () => ensayo(arg), ciencia, ajustes };
+    const views = { '': home, plan, diapositivas: () => diapositivas(n), escuchar: () => escuchar(n), puntos: () => puntos(n), repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo: () => ensayo(arg), ciencia, ajustes };
     (views[view] || home)();
     window.scrollTo(0, 0);
   }
@@ -128,7 +128,7 @@
       <span class="pill">${s.start} – ${s.end} · ${dur(s)} s</span></div>`;
   }
   function methodLinks(n, except) {
-    const m = [['diapositivas', 'Diapositiva + guion'], ['escuchar', 'Escuchar'], ['estudiar', 'Estudiar'], ['desvanecer', 'Pistas que se desvanecen'], ['huecos', 'Huecos'], ['recitar', 'Recitar y comparar']];
+    const m = [['diapositivas', 'Diapositiva + guion'], ['puntos', 'Por puntos'], ['escuchar', 'Escuchar'], ['estudiar', 'Estudiar'], ['desvanecer', 'Pistas que se desvanecen'], ['huecos', 'Huecos'], ['recitar', 'Recitar y comparar']];
     return `<div class="row small">Practicar esta diapositiva con: ${m.filter(x => x[0] !== except).map(x => `<a class="btn sm ghost" href="#/${x[0]}/${n}">${x[1]}</a>`).join('')}</div>`;
   }
 
@@ -146,6 +146,7 @@
     else plan = `<b>Faltan ${dl} días:</b> estudia unas ${Math.ceil(N / Math.max(1, dl - 3))} diapositivas nuevas por día (comprender → pistas → recitar) y haz el repaso del día. Deja los últimos 3 días para ensayos completos.`;
     const methods = [
       ['escuchar/1', 'Escuchar la presentación', 'Una voz lee el guion mientras ves las diapositivas, con la frase actual resaltada.', 'Complemento: exposición, no recuperación'],
+      ['puntos/1', 'Por puntos', 'Cada diapositiva dividida en partes: lees una, la dices sin mirar y la encadenas con las anteriores.', 'Evidencia alta'],
       ['repaso', 'Repaso del día', 'Repetición espaciada + práctica de recuperación, mezclando diapositivas, cifras y preguntas.', 'Evidencia alta'],
       ['estudiar/1', 'Estudiar por bloques', 'Una diapositiva a la vez: primero la idea clave, luego el texto. Comprender antes de memorizar.', 'Evidencia alta'],
       ['desvanecer/1', 'Pistas que se desvanecen', 'El texto pierde palabras en 7 niveles hasta que lo dices solo con el título.', 'Evidencia moderada'],
@@ -316,11 +317,131 @@
     draw();
   }
 
+
+  /* ---------- POR PUNTOS (aprendizaje por partes acumulativas) ---------- */
+  let pSize = 'frase', pTab = 'aprender';
+  function puntosDe(sl, size) {
+    let ss = sl.text.split(/(?<=[.?!])\s+(?=\S)/).map(x => x.trim()).filter(x => plain(x));
+    const wc = x => plain(x).split(/\s+/).length;
+    // une frases muy cortas con la siguiente
+    const out = [];
+    ss.forEach(x => { if (out.length && wc(out[out.length - 1]) < 7) out[out.length - 1] += ' ' + x; else out.push(x); });
+    if (out.length > 1 && wc(out[out.length - 1]) < 6) { const last = out.pop(); out[out.length - 1] += ' ' + last; }
+    if (size !== 'pedazo') return out;
+    const g = []; out.forEach(x => { if (g.length && wc(g[g.length - 1]) + wc(x) <= 40) g[g.length - 1] += ' ' + x; else g.push(x); });
+    return g;
+  }
+  const etiqueta = x => { const w = plain(x).split(/\s+/); return w.slice(0, 5).join(' ') + (w.length > 5 ? '…' : ''); };
+  const iniciales = x => plain(x).split(/\s+/).map(w => { const m = w.match(/^([«"(¿¡]*)(.)(.*?)([».,;:!?")]*)$/); return m ? m[1] + m[2] + '·'.repeat(Math.min(3, m[3].length ? 1 : 0)) + m[4] : w; }).join(' ');
+  function puntos(n) {
+    const sl = S[n - 1]; const P = puntosDe(sl, pSize); const M = P.length;
+    st.chunks = st.chunks || {}; const key = n + ':' + pSize;
+    let idx = Math.min(st.chunks[key] || 0, M); let phase = idx >= M ? 'fin' : 'leer'; let shown = false; let cue = false; let blindChain = false;
+    const say = (txt, btn) => {
+      if (!('speechSynthesis' in window)) { toast('Tu navegador no puede leer en voz alta.'); return; }
+      speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(plain(txt)); u.lang = 'es-MX'; u.rate = +(st.ttsRate || 1); const v = pickVoice(); if (v) u.voice = v;
+      speechSynthesis.resume(); speechSynthesis.speak(u);
+    };
+    const setIdx = v => { idx = v; st.chunks[key] = Math.max(st.chunks[key] || 0, Math.min(v, M)); save(); };
+    const draw = () => {
+      const tabs = `<div class="levels" style="margin-bottom:12px">
+        <button data-pt="aprender" class="${pTab === 'aprender' ? 'on' : ''}">Aprender por partes</button>
+        <button data-pt="esquema" class="${pTab === 'esquema' ? 'on' : ''}">Esquema de puntos</button>
+        <span style="width:14px"></span>
+        <button data-ps="frase" class="${pSize === 'frase' ? 'on' : ''}">Frase a frase</button>
+        <button data-ps="pedazo" class="${pSize === 'pedazo' ? 'on' : ''}">Pedazos (2–3 frases)</button></div>`;
+      const list = `<ol class="plist">${P.map((x, i) => `<li class="${i < idx || phase === 'fin' ? 'ok' : i === idx ? 'cur' : ''}" data-j="${i}"><span>${i < idx || phase === 'fin' ? '✓' : i + 1}</span>${esc(etiqueta(x))}</li>`).join('')}</ol>
+        <div class="bar" style="margin-top:8px"><i style="width:${(phase === 'fin' ? M : idx) / M * 100}%"></i></div>
+        <p class="small muted" style="margin-bottom:0">${phase === 'fin' ? M : idx} de ${M} partes encadenadas</p>`;
+      let main = '';
+      if (pTab === 'esquema') {
+        main = `<div class="card"><h3>Recita la diapositiva siguiendo solo estos puntos</h3>
+          <div class="idea"><b>Idea clave</b> — ${esc(sl.idea)}</div>
+          <ol class="esq">${P.map(x => `<li>${esc(etiqueta(x))}</li>`).join('')}</ol>
+          <p class="small muted">Cada punto es el arranque de una parte. Úsalo como tus notas de orador: di cada parte completa a partir de sus primeras palabras.</p>
+          ${shown ? `<div class="script">${P.map((x, i) => `<p><b class="muted">${i + 1}.</b> ${renderScript(x)}</p>`).join('')}</div>${rateButtons()}` : `<button class="btn pri" id="pmain">Mostrar el guion completo <span class="kbd" style="color:inherit;margin-left:6px">Espacio</span></button>`}</div>`;
+      } else if (phase === 'fin') {
+        main = `<div class="card" style="text-align:center"><h2>¡Diapositiva ${n} completa por partes!</h2>
+          <p>Ya puedes decir las ${M} partes seguidas. Ahora pruébala entera, sin pistas.</p>
+          <div class="row" style="justify-content:center">
+            <a class="btn pri" href="#/recitar/${n}">Recitar con micrófono</a>
+            <a class="btn" href="#/diapositivas/${n}" id="psolo">Solo diapositiva</a>
+            ${n > 1 ? `<a class="btn" href="#/ensayo/${n - 1}-${n}">Unir con la anterior (${n - 1}–${n})</a>` : ''}
+            ${n < N ? `<a class="btn" href="#/puntos/${n + 1}">Siguiente diapositiva →</a>` : ''}
+            <button class="btn ghost" id="preset">Empezar de nuevo</button></div></div>`;
+      } else {
+        const x = P[idx]; const head = (t, step) => `<div class="row"><span class="pill">Parte ${idx + 1} de ${M}</span><span class="pill ok">Paso ${step} de ${idx ? 3 : 2}</span></div><h3 style="margin-top:10px">${t}</h3>`;
+        if (phase === 'leer') main = `<div class="card">${head('Lee la parte en voz alta dos o tres veces', 1)}
+          <div class="script" style="font-size:1.3rem">${renderScript(x)}</div>
+          <div class="row" style="margin-top:14px"><button class="btn" id="psay">🔊 Escuchar</button><span class="spacer"></span><button class="btn pri" id="pmain">Ya, ahora sin mirar → <span class="kbd" style="color:inherit;margin-left:6px">Espacio</span></button></div></div>`;
+        if (phase === 'solo') main = `<div class="card">${head('Dila sin mirar', 2)}
+          ${shown ? `<div class="script" style="font-size:1.2rem">${renderScript(x)}</div>
+            <p class="small muted">¿Te salió completa? No importa si cambiaste una palabra; importa la idea y las cifras.</p>
+            <div class="row"><button class="btn" data-r="0">✗ No me salió</button><button class="btn" data-r="1">≈ Casi</button><button class="btn pri" data-r="2">✓ Me salió</button></div>`
+          : `<p class="script muted">${cue ? esc(iniciales(x)) : 'Empieza con: «' + esc(etiqueta(x)) + '»'}</p>
+            <div class="row"><button class="btn" id="pcue">${cue ? 'Quitar iniciales' : 'Pista: iniciales'}</button><span class="spacer"></span><button class="btn pri" id="pmain">Revisar <span class="kbd" style="color:inherit;margin-left:6px">Espacio</span></button></div>`}</div>`;
+        if (phase === 'cadena') main = `<div class="card">${head(`Encadena: di las partes 1 a ${idx + 1} seguidas`, 3)}
+          ${shown ? `<div class="script">${P.slice(0, idx + 1).map((y, i) => `<p><b class="muted">${i + 1}.</b> ${renderScript(y)}</p>`).join('')}</div>
+            <div class="row"><button class="btn" data-r="0">✗ Me perdí</button><button class="btn" data-r="1">≈ Con tropiezos</button><button class="btn pri" data-r="2">✓ Fluido</button></div>`
+          : `${blindChain ? '<p class="script muted">Sin pistas: desde el inicio de la diapositiva.</p>' : `<ol class="esq">${P.slice(0, idx + 1).map(y => `<li>${esc(etiqueta(y))}</li>`).join('')}</ol>`}
+            <div class="row"><label class="small row" style="gap:4px"><input type="checkbox" id="pblind" style="width:auto" ${blindChain ? 'checked' : ''}> Sin pistas</label><span class="spacer"></span><button class="btn pri" id="pmain">Revisar <span class="kbd" style="color:inherit;margin-left:6px">Espacio</span></button></div>`}</div>`;
+      }
+      app.innerHTML = `${slideNav('puntos', n)}
+        <div class="card" style="padding-bottom:12px">${slideHead(sl)}
+          <p class="small muted" style="margin:.5em 0 0">Aprende la diapositiva parte por parte: lees una parte, la dices sin mirar y la encadenas con las anteriores. Al final la dices completa.</p></div>
+        ${tabs}
+        <div class="dv pv">
+          <div class="dv-l">${slideImg(n)}<div class="card" style="margin-top:12px">${list}</div></div>
+          <div>${main}</div></div>
+        ${methodLinks(n, 'puntos')}`;
+      bind();
+    };
+    const primary = () => {
+      if (pTab === 'esquema') { if (!shown) { shown = true; draw(); } return; }
+      if (phase === 'leer') { phase = 'solo'; shown = false; cue = false; draw(); }
+      else if ((phase === 'solo' || phase === 'cadena') && !shown) { shown = true; draw(); }
+    };
+    const judge = r => {
+      logActivity();
+      if (phase === 'solo') {
+        if (r === 0) { phase = 'leer'; }
+        else if (r === 1) { shown = false; cue = true; }
+        else if (idx === 0) { setIdx(1); phase = M > 1 ? 'leer' : 'fin'; }
+        else { phase = 'cadena'; blindChain = false; }
+      } else if (phase === 'cadena') {
+        if (r === 0) { phase = 'solo'; cue = true; }
+        else if (r === 1) { blindChain = false; }
+        else { setIdx(idx + 1); phase = idx >= M ? 'fin' : 'leer'; if (phase === 'fin') { rate('s:' + n, 2); st.studied[n] = true; save(); } }
+      }
+      shown = false; draw();
+    };
+    const bind = () => {
+      bindSlideNav('puntos', n);
+      app.querySelectorAll('[data-pt]').forEach(b => b.onclick = () => { pTab = b.dataset.pt; shown = false; draw(); });
+      app.querySelectorAll('[data-ps]').forEach(b => b.onclick = () => { pSize = b.dataset.ps; puntos(n); });
+      app.querySelectorAll('.plist li').forEach(li => li.onclick = () => { if (pTab !== 'aprender') return; idx = +li.dataset.j; phase = 'leer'; shown = false; draw(); });
+      app.querySelectorAll('[data-r]').forEach(b => b.onclick = () => judge(+b.dataset.r));
+      const pm = document.getElementById('pmain'); if (pm) pm.onclick = primary;
+      const ps = document.getElementById('psay'); if (ps) ps.onclick = () => say(P[idx]);
+      const pc = document.getElementById('pcue'); if (pc) pc.onclick = () => { cue = !cue; draw(); };
+      const pb = document.getElementById('pblind'); if (pb) pb.onchange = e => { blindChain = e.target.checked; draw(); };
+      const pr = document.getElementById('preset'); if (pr) pr.onclick = () => { st.chunks[key] = 0; save(); idx = 0; phase = 'leer'; draw(); };
+      const pso = document.getElementById('psolo'); if (pso) pso.onclick = () => { dMode = 'solo'; };
+      if (pTab === 'esquema' && shown) bindRate(q => { rate('s:' + n, q); toast('Repaso programado'); shown = false; draw(); });
+      const prev = cleanup; const off = onKey(e => {
+        if (e.key === ' ') { e.preventDefault(); primary(); }
+        if (shown && pTab === 'aprender' && /^[1-3]$/.test(e.key)) judge(+e.key - 1);
+      });
+      cleanup = () => { prev && prev(); off(); speechSynthesis.cancel(); };
+    };
+    draw();
+  }
+
   /* ---------- PLAN INTENSIVO ---------- */
   const BLOCKS = [[1, 6, 'Introducción, términos y visión por computadora'], [7, 12, 'Costo, antecedentes, problema, justificación y LGAC1'], [13, 18, 'Objetivos, alcance, hipótesis, marco y método'], [19, 25, 'Enfoque, instrumentos, cronograma, mapeo y cierre']];
   const blockTask = (id, b, mins) => ({ id, t: `Aprender el bloque ${b + 1}: diapositivas ${BLOCKS[b][0]}–${BLOCKS[b][1]}`, d: `${BLOCKS[b][2]}. Para cada diapositiva: <b>Diapositiva + guion</b> (léela en voz alta 2 veces) → <b>Pistas</b> hasta el nivel 6 → <b>Solo diapositiva</b>. Al final, ensaya el bloque completo con cronómetro.`, mins, block: b });
   const T = (id, h, t, d, mins, extra) => Object.assign({ id, h, t, d, mins }, extra || {});
-  const BT = (id, h, b, mins) => T(id, h, `Aprender el bloque ${b + 1}: diapositivas ${BLOCKS[b][0]}–${BLOCKS[b][1]}`, `${BLOCKS[b][2]}. Para cada diapositiva: <b>Diapositiva + guion</b> (en voz alta, 2 veces) → <b>Pistas</b> hasta el nivel 6 → <b>Solo diapositiva</b>. Cierra ensayando el bloque con cronómetro.`, mins, { block: b });
+  const BT = (id, h, b, mins) => T(id, h, `Aprender el bloque ${b + 1}: diapositivas ${BLOCKS[b][0]}–${BLOCKS[b][1]}`, `${BLOCKS[b][2]}. Para cada diapositiva: <b>Por puntos</b> (parte por parte, encadenando) → <b>Solo diapositiva</b>. Si una se resiste, usa <b>Pistas</b> o <b>Huecos</b>. Cierra ensayando el bloque con cronómetro.`, mins, { block: b });
   const PLAN = [
     { day: 'Hoy · martes 8 (noche)', note: 'Ya es tarde: lo más útil ahora es dormir bien para empezar mañana con la mente fresca. No estudies más hoy.', tasks: [] },
     { day: 'Miércoles 9 · todo el día', note: 'Mañana: aprender los 4 bloques. Tarde: unir, reforzar lo débil y ensayar. Noche: un ensayo a ciegas y dormir. Las pausas son parte del plan.', tasks: [
@@ -834,6 +955,7 @@
       ['Efecto de producción (decirlo en voz alta)', 'Moderada–alta', 'Recitar, Ensayo, Pistas', 'Producir el material en voz alta mejora su recuerdo frente a leerlo en silencio (MacLeod et al., 2010). El efecto es más claro cuando se compara lo dicho en voz alta con lo leído en silencio dentro de una misma sesión, y además ensayas la articulación real que usarás frente al comité.', 'Practica de pie y en voz alta, no mentalmente.'],
       ['Pistas que se desvanecen', 'Moderada', 'Pistas que se desvanecen', 'Se dan pistas (letras iniciales) que se retiran poco a poco hasta recordar sin ayuda. Glisky, Schacter y Tulving (1986) la desarrollaron en rehabilitación de memoria; en personas sin daño cerebral combina dos efectos bien probados: el recuerdo con pistas y la recuperación cada vez más exigente (una «dificultad deseable»).', 'Sube de nivel solo cuando lo digas sin tocar ninguna palabra.'],
       ['Fragmentación y comprensión antes de memorizar', 'Alta (principio cognitivo)', 'Estudiar', 'La memoria de trabajo maneja pocos elementos a la vez; agrupar el material en bloques con sentido lo hace manejable (Miller, 1956; Gobet et al., 2001). Los actores profesionales memorizan mejor cuando primero entienden la intención de cada parte en lugar de repetir palabra por palabra (Noice y Noice, 2006). Por eso la app empieza con la «idea clave».', 'Una diapositiva a la vez: idea → estructura → texto.'],
+      ['Aprendizaje por partes acumulativas (Por puntos)', 'Alta (combina principios probados)', 'Por puntos', 'Dividir el texto en partes y encadenarlas (1, luego 1+2, luego 1+2+3…) reúne tres efectos con buen respaldo: fragmentar el material para no saturar la memoria de trabajo, recuperar cada parte sin mirarla (práctica de recuperación) y repetir las partes anteriores cada vez que agregas una nueva, que funciona como un repaso espaciado dentro de la sesión. El encadenamiento además entrena las transiciones, que es donde más se suele trabar un discurso memorizado.', 'Si una parte no sale, vuelve a leerla; si sale con tropiezos, encadena otra vez antes de avanzar.'],
       ['Método de los lugares (palacio de la memoria)', 'Alta (meta-análisis)', 'Palacio de la memoria', 'Asociar cada elemento a un lugar de un recorrido conocido mejora el recuerdo en orden. Un meta-análisis de 13 ensayos controlados aleatorizados encontró un efecto de tamaño medio (g = 0.65; Twomey y Kroneisen, 2021), y Dresler et al. (2017) mostraron que unas semanas de entrenamiento cambian la conectividad cerebral hacia el patrón de los campeones de memoria. Era la técnica de los oradores clásicos para recordar discursos.', 'Úsalo para el orden; el contenido lo aportan los demás métodos.'],
       ['Práctica intercalada', 'Moderada', 'Repaso del día (mezcla tipos de tarjeta)', 'Mezclar distintos tipos de material en una sesión ayuda a distinguirlos y a recuperarlos de forma flexible (Dunlosky et al., 2013, utilidad moderada). El repaso alterna diapositivas, cifras y preguntas como ocurrirá en la sesión real.', 'No repases las 25 diapositivas siempre en el mismo orden.'],
       ['Ensayo en condiciones reales', 'Principio de especificidad de la codificación', 'Ensayo cronometrado, Simulacro del comité', 'Recordamos mejor cuando las condiciones de práctica se parecen a las de la prueba (Tulving y Thomson, 1973). Ensayar de pie, con cronómetro y contestando preguntas inesperadas acerca la práctica a la situación real; además, autoevaluarse reduce la ansiedad ante exámenes (Agarwal et al., 2014).', 'Haz al menos dos ensayos completos «a ciegas» antes del día.'],
