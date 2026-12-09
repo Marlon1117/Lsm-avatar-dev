@@ -141,7 +141,7 @@
     if (dl === null) plan = 'Indica la fecha de tu presentación y la app ajustará los intervalos de repaso para que todo llegue fresco ese día.';
     else if (dl < 0) plan = 'La fecha ya pasó. Cámbiala si tienes otra presentación.';
     else if (dl <= 1) plan = '<b>Último día:</b> no metas material nuevo. Haz el <a href="#/repaso">repaso del día</a>, un <a href="#/ensayo">ensayo completo cronometrado</a> y duerme bien: el sueño consolida lo aprendido.';
-    else if (dl <= 3) plan = `<b>Faltan ${dl} días: modo intensivo.</b> Los repasos se programan en horas, no en días. Sigue el plan paso a paso: hoy y mañana aprendes por bloques y el jueves temprano solo repasas y ensayas.`;
+    else if (dl <= 3) plan = `<b>Faltan ${dl} días: modo intensivo.</b> Los repasos se programan en horas, no en días. Sigue el plan paso a paso: el miércoles aprendes y ensayas todo; el jueves de 7 a 10 solo repasas y ensayas.`;
     else if (dl <= 4) plan = `<b>Faltan ${dl} días:</b> prioriza recuperar sin mirar. Cada día: repaso del día, 2 ensayos completos (uno «a ciegas») y las preguntas del comité.`;
     else plan = `<b>Faltan ${dl} días:</b> estudia unas ${Math.ceil(N / Math.max(1, dl - 3))} diapositivas nuevas por día (comprender → pistas → recitar) y haz el repaso del día. Deja los últimos 3 días para ensayos completos.`;
     const methods = [
@@ -239,43 +239,57 @@
   /* ---------- PLAN INTENSIVO ---------- */
   const BLOCKS = [[1, 6, 'Introducción, términos y visión por computadora'], [7, 12, 'Costo, antecedentes, problema, justificación y LGAC1'], [13, 18, 'Objetivos, alcance, hipótesis, marco y método'], [19, 25, 'Enfoque, instrumentos, cronograma, mapeo y cierre']];
   const blockTask = (id, b, mins) => ({ id, t: `Aprender el bloque ${b + 1}: diapositivas ${BLOCKS[b][0]}–${BLOCKS[b][1]}`, d: `${BLOCKS[b][2]}. Para cada diapositiva: <b>Diapositiva + guion</b> (léela en voz alta 2 veces) → <b>Pistas</b> hasta el nivel 6 → <b>Solo diapositiva</b>. Al final, ensaya el bloque completo con cronómetro.`, mins, block: b });
+  const T = (id, h, t, d, mins, extra) => Object.assign({ id, h, t, d, mins }, extra || {});
+  const BT = (id, h, b, mins) => T(id, h, `Aprender el bloque ${b + 1}: diapositivas ${BLOCKS[b][0]}–${BLOCKS[b][1]}`, `${BLOCKS[b][2]}. Para cada diapositiva: <b>Diapositiva + guion</b> (en voz alta, 2 veces) → <b>Pistas</b> hasta el nivel 6 → <b>Solo diapositiva</b>. Cierra ensayando el bloque con cronómetro.`, mins, { block: b });
   const PLAN = [
-    { day: 'Hoy · martes 8', note: 'Tarde y noche. Aprende la primera mitad.', tasks: [
-      blockTask('m1', 0, 45),
-      { id: 'm1b', t: 'Pausa de 10 minutos', d: 'Levántate, toma agua y no repases. Las pausas cortas ayudan a consolidar lo que acabas de estudiar.', mins: 10 },
-      blockTask('m2', 1, 45),
-      { id: 'm3', t: 'Orden de 1 a 12 y palacio de la memoria', d: 'Reconstruye la secuencia y asigna un lugar a cada diapositiva de la 1 a la 12.', mins: 15, links: [['orden', 'Orden'], ['palacio', 'Palacio']] },
-      { id: 'm4', t: 'Antes de dormir: repaso del día', d: 'Lo que repasas justo antes de dormir se consolida durante la noche. Después, a dormir: el sueño es parte del estudio.', mins: 15, links: [['repaso', 'Repaso del día']] },
+    { day: 'Hoy · martes 8 (noche)', note: 'Ya es tarde: lo más útil ahora es dormir bien para empezar mañana con la mente fresca. No estudies más hoy.', tasks: [] },
+    { day: 'Miércoles 9 · todo el día', note: 'Mañana: aprender los 4 bloques. Tarde: unir, reforzar lo débil y ensayar. Noche: un ensayo a ciegas y dormir. Las pausas son parte del plan.', tasks: [
+      T('w01', '8:00', 'Vista general: las 25 ideas clave', 'En <b>Diapositivas → Todas</b>, recorre cada imagen y lee su idea clave. Así sabes a dónde va todo antes de memorizar el detalle.', 15, { links: [['diapositivas/1', 'Diapositivas']] }),
+      BT('w02', '8:15', 0, 60),
+      T('w03', '9:15', 'Pausa', 'Levántate, toma agua, no repases.', 10),
+      BT('w04', '9:25', 1, 60),
+      T('w05', '10:25', 'Repaso del día + ensayo de 1 a 12', 'Recupera lo de la mañana y ensaya la primera mitad (objetivo 8:05).', 20, { links: [['repaso', 'Repaso'], ['ensayo/1-12', 'Ensayar 1–12']] }),
+      T('w06', '10:45', 'Pausa', '', 15),
+      BT('w07', '11:00', 2, 60),
+      BT('w08', '12:00', 3, 60),
+      T('w09', '13:00', 'Comida y descanso', 'Sin repasar. Si puedes, una siesta corta (20 min): dormir después de estudiar ayuda a fijar lo aprendido.', 60),
+      T('w10', '14:00', 'Repaso del día', 'Todo lo de la mañana vuelve a salir: califícate con honestidad.', 20, { links: [['repaso', 'Repaso del día']] }),
+      T('w11', '14:20', 'Ensayo de 13 a 25, con diapositivas', 'La segunda mitad completa (objetivo 6:55).', 15, { links: [['ensayo/13-25', 'Ensayar 13–25']] }),
+      T('w12', '14:35', 'Orden de las 25 y palacio de la memoria', 'Reconstruye la secuencia completa y recorre tu palacio.', 20, { links: [['orden', 'Orden'], ['palacio', 'Palacio']] }),
+      T('w13', '14:55', 'Cifras clave', 'Las tarjetas de números, en voz alta.', 15, { links: [['tarjetas/cifras', 'Cifras']] }),
+      T('w14', '15:10', 'Pausa', '', 15),
+      T('w15', '15:25', 'Primer ensayo completo, con diapositivas', 'De pie, en voz alta, sin detenerte. Anota las que salgan en rojo.', 20, { links: [['ensayo/1-25', 'Ensayo completo']] }),
+      T('w16', '15:45', 'Reforzar las diapositivas débiles', 'Las rojas del ensayo y las rojas o amarillas del mapa de dominio en el inicio: <b>Solo diapositiva</b>, y si fallas, <b>Pistas</b> o <b>Huecos</b>.', 40, { links: [['', 'Mapa de dominio'], ['diapositivas/1', 'Diapositivas']] }),
+      T('w17', '16:25', 'Simulacro del comité', 'Las 15 preguntas, respondidas en voz alta en una o dos frases.', 25, { links: [['tarjetas/comite', 'Comité']] }),
+      T('w18', '16:50', 'Pausa', '', 15),
+      T('w19', '17:05', 'Segundo ensayo completo, con diapositivas', 'Fíjate en las transiciones entre diapositivas y en el tiempo total.', 20, { links: [['ensayo/1-25', 'Ensayo completo']] }),
+      T('w20', '17:25', 'Conceptos técnicos', 'Repasa los conceptos del comité (CTC, WER, destilación, etc.).', 20, { links: [['tarjetas/comite', 'Comité']] }),
+      T('w21', '20:00', 'Noche: ensayo completo a ciegas', 'Sin títulos ni imágenes. Después repasa solo las que te costaron.', 25, { links: [['ensayo/1-25', 'Ensayo']] }),
+      T('w22', '21:30', 'Antes de dormir: repaso del día', 'Repaso corto y a dormir 7–8 horas. Lo que repasas justo antes de dormir se consolida durante la noche.', 15, { links: [['repaso', 'Repaso del día']] }),
     ] },
-    { day: 'Mañana · miércoles 9', note: 'Aprende la segunda mitad y ensaya todo.', tasks: [
-      { id: 'x1', t: 'Al despertar: repaso del día', d: 'Recupera lo de ayer antes de meter material nuevo. Lo que salga en «Otra vez» repásalo en <b>Solo diapositiva</b>.', mins: 15, links: [['repaso', 'Repaso del día']] },
-      { id: 'x1b', t: 'Ensayo de la primera mitad (1–12), con diapositivas', d: 'Comprueba que lo de ayer sigue firme y en tiempo (objetivo 8:05).', mins: 10, links: [['ensayo/1-12', 'Ensayar 1–12']] },
-      blockTask('x2', 2, 45),
-      blockTask('x3', 3, 45),
-      { id: 'x4', t: 'Cifras clave', d: 'Las 30 tarjetas. Los números son lo que más fácil se confunde.', mins: 10, links: [['tarjetas/cifras', 'Cifras']] },
-      { id: 'x5', t: 'Primer ensayo completo, con diapositivas', d: 'De pie, en voz alta, sin detenerte. Después repasa en <b>Diapositiva + guion</b> las que salieron en rojo.', mins: 25, links: [['ensayo/1-25', 'Ensayo completo']] },
-      { id: 'x6', t: 'Simulacro del comité', d: 'Contesta en voz alta las 15 preguntas probables, en una o dos frases cada una.', mins: 20, links: [['tarjetas/comite', 'Comité']] },
-      { id: 'x7', t: 'Noche: ensayo completo a ciegas + repaso del día', d: 'Un ensayo sin títulos ni imágenes y luego el repaso. Duerme 7–8 horas.', mins: 30, links: [['ensayo/1-25', 'Ensayo'], ['repaso', 'Repaso']] },
-    ] },
-    { day: 'Jueves 10 · temprano', note: 'Nada nuevo: solo recuperar y ensayar.', tasks: [
-      { id: 'j1', t: 'Repaso del día (solo lo vencido)', d: 'Rápido y sin presión.', mins: 10, links: [['repaso', 'Repaso del día']] },
-      { id: 'j2', t: 'Un ensayo completo con diapositivas', d: 'De pie y en voz alta, como en la sala. Fíjate solo en las transiciones.', mins: 15, links: [['ensayo/1-25', 'Ensayo completo']] },
-      { id: 'j3', t: 'Cifras y las 5 preguntas que más te preocupen', d: 'Últimos 10 minutos de recuperación.', mins: 10, links: [['tarjetas/cifras', 'Cifras'], ['tarjetas/comite', 'Comité']] },
-      { id: 'j4', t: 'Repasa solo las ideas clave', d: 'En la galería de <b>Diapositivas + guion</b>: mira cada imagen y di su idea clave. Respira: ya te lo sabes.', mins: 5, links: [['diapositivas/1', 'Diapositivas']] },
+    { day: 'Jueves 10 · de 7:00 a 10:00', note: 'Nada nuevo: recuperar, reforzar lo débil y ensayar. Termina con calma.', tasks: [
+      T('t01', '7:00', 'Repaso del día', 'Lo que venció durante la noche.', 15, { links: [['repaso', 'Repaso del día']] }),
+      T('t02', '7:15', 'Ensayo completo, con diapositivas', 'Para ver cómo amaneciste y cuáles fallan.', 20, { links: [['ensayo/1-25', 'Ensayo completo']] }),
+      T('t03', '7:35', 'Reforzar las 4–5 más débiles', '<b>Solo diapositiva</b> y, si fallas, <b>Huecos</b>.', 40, { links: [['diapositivas/1', 'Diapositivas'], ['', 'Mapa de dominio']] }),
+      T('t04', '8:15', 'Desayuno', 'Sin repasar.', 15),
+      T('t05', '8:30', 'Ensayo completo a ciegas', 'El más exigente: sin títulos ni imágenes.', 20, { links: [['ensayo/1-25', 'Ensayo']] }),
+      T('t06', '8:50', 'Cifras y las 5 preguntas que más te preocupan', '', 25, { links: [['tarjetas/cifras', 'Cifras'], ['tarjetas/comite', 'Comité']] }),
+      T('t07', '9:15', 'Último ensayo completo, de pie y con diapositivas', 'Como en la sala. Si algo se te va, sigue: lo importante es la idea clave.', 20, { links: [['ensayo/1-25', 'Ensayo completo']] }),
+      T('t08', '9:35', 'Cierre: solo las ideas clave', 'En la galería de diapositivas, di la idea clave de cada una. Respira: ya te lo sabes.', 25, { links: [['diapositivas/1', 'Diapositivas']] }),
     ] },
   ];
   function plan() {
     const all = PLAN.flatMap(d => d.tasks); const done = all.filter(t => st.plan[t.id]).length;
     const chips = b => { const [a, z] = BLOCKS[b]; return `<div class="row" style="gap:5px;margin-top:8px">${S.slice(a - 1, z).map(s => `<a class="btn sm m${mastery(s.n)}" href="#/diapositivas/${s.n}" title="${esc(s.title)}">${s.n}</a>`).join('')}<a class="btn sm" href="#/ensayo/${a}-${z}">⏱ Ensayar bloque</a></div>`; };
-    app.innerHTML = `<h1>Plan intensivo: martes, miércoles y jueves temprano</h1>
-      <p class="muted" style="margin-top:-6px">Cuatro bloques de 6–7 diapositivas: dos hoy y dos mañana, con repasos antes de dormir y al despertar. En este modo los repasos vuelven en horas, no en días.</p>
+    app.innerHTML = `<h1>Plan intensivo: miércoles completo y jueves de 7 a 10</h1>
+      <p class="muted" style="margin-top:-6px">El miércoles aprendes los cuatro bloques por la mañana y por la tarde unes, refuerzas y ensayas. El jueves temprano solo repasas y ensayas. Los horarios son una guía: si un bloque se alarga, recorre lo siguiente. En este modo los repasos vuelven en horas, no en días.</p>
       <div class="card"><div class="row"><b>${done} de ${all.length} pasos</b><span class="spacer"></span><span class="small muted">≈${all.reduce((a, t) => a + t.mins, 0)} min en total</span></div><div class="bar" style="margin-top:8px"><i style="width:${done / all.length * 100}%"></i></div></div>
       ${PLAN.map(d => `<div class="card"><h2 style="margin-bottom:2px">${d.day}</h2><p class="muted small" style="margin-top:0">${d.note}</p>
-        ${d.tasks.map(t => `<div class="task ${st.plan[t.id] ? 'done' : ''}"><label><input type="checkbox" data-t="${t.id}" ${st.plan[t.id] ? 'checked' : ''}><span><b>${t.t}</b> <span class="pill">${t.mins} min</span></span></label>
-          <div class="small task-d">${t.d}</div>
+        ${d.tasks.map(t => `<div class="task ${st.plan[t.id] ? 'done' : ''}"><label><input type="checkbox" data-t="${t.id}" ${st.plan[t.id] ? 'checked' : ''}><span><span class="pill ok">${t.h}</span> <b>${t.t}</b> <span class="pill">${t.mins} min</span></span></label>
+          ${t.d ? `<div class="small task-d">${t.d}</div>` : ''}
           ${t.block !== undefined ? chips(t.block) : ''}
           ${t.links ? `<div class="row" style="gap:6px;margin-top:6px">${t.links.map(l => `<a class="btn sm" href="#/${l[0]}">${l[1]} →</a>`).join('')}</div>` : ''}</div>`).join('')}</div>`).join('')}
-      <p class="small muted">Los números de cada bloque se colorean según tu dominio. Si te quedas sin tiempo, prioriza: repasos al despertar y al dormir, y al menos un ensayo completo el miércoles.</p>`;
+      <p class="small muted">Los números de cada bloque se colorean según tu dominio. Si te quedas sin tiempo, no sacrifiques: los cuatro bloques en la mañana del miércoles, el repaso antes de dormir, dormir 7–8 horas y al menos dos ensayos completos antes de la presentación.</p>`;
     app.querySelectorAll('[data-t]').forEach(c => c.onchange = () => { st.plan[c.dataset.t] = c.checked; save(); plan(); });
   }
 
