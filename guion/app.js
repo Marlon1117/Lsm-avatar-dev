@@ -104,7 +104,7 @@
       a.classList.toggle('on', view === 'tarjetas' ? a.getAttribute('href') === '#/tarjetas/' + arg : v === view);
     });
     const n = clamp(parseInt(arg, 10) || 1, 1, N);
-    const views = { '': gameMap, nivel: () => gameLevel(n), relampago, herramientas: home, plan, diapositivas: () => diapositivas(n), escuchar: () => escuchar(n), puntos: () => puntos(n), autocompleta: () => autocompleta(n), repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo: () => ensayo(arg), ciencia, ajustes };
+    const views = { '': g2Map, nivel: () => g2Level(n), juego1: gameMap, relampago, herramientas: home, plan, diapositivas: () => diapositivas(n), escuchar: () => escuchar(n), puntos: () => puntos(n), autocompleta: () => autocompleta(n), repaso, estudiar: () => estudiar(n), desvanecer: () => desvanecer(n), huecos: () => huecos(n), recitar: () => recitar(n), orden, palacio, tarjetas: () => tarjetas(arg || 'cifras'), ensayo: () => ensayo(arg), ciencia, ajustes };
     app.classList.toggle('wide', ['puntos', 'diapositivas', 'escuchar', 'autocompleta', 'nivel', 'relampago', ''].includes(view));
     (views[view] || home)();
     window.scrollTo(0, 0);
@@ -815,7 +815,7 @@
 
   // ---- REPASO RELÁMPAGO ----
   function relampago() {
-    const pool = S.filter(s => lvState(s.n).done).map(s => s.n); const src = pool.length ? pool : S.map(s => s.n);
+    const pool = S.filter(s => g2lv(s.n).done >= 3).map(s => s.n); const src = pool.length ? pool : S.map(s => s.n);
     let lives = LIVES, score = 0, combo = 0, q = null, answered = false;
     const draw = () => {
       answered = false; const n = src[Math.floor(Math.random() * src.length)]; q = randomQuestion(n); if (q.t === 'order') q = qIdea(n);
@@ -845,6 +845,235 @@
     const off = onKey(e => { if (e.key === 'Enter' && answered) { e.preventDefault(); next(); } if (!answered && q && q.t === 'mc' && /^[1-4]$/.test(e.key)) { const b = document.querySelector(`.gopt[data-i="${+e.key - 1}"]`); if (b) b.click(); } });
     cleanup = () => off();
     draw();
+  }
+
+
+  /* =====================================================================
+     JUEGO v2 · Escalera de 7 retos por diapositiva
+     ===================================================================== */
+  st.g2 = st.g2 || { lv: {}, xp: 0 };
+  const STG = [
+    { k: 'leer', e: '👀', name: 'Explora', desc: 'Lee frase por frase en voz alta', c1: '#4f8cff', c2: '#7b5cff', lives: 0 },
+    { k: 'orden', e: '🔀', name: 'Ordena', desc: 'Pon las frases en el orden de tu guion', c1: '#9b5cff', c2: '#ff5ca8', lives: 3 },
+    { k: 'arma', e: '🧩', name: 'Arma la frase', desc: 'Reconstruye frases palabra por palabra', c1: '#ff7a3d', c2: '#ffc93d', lives: 3 },
+    { k: 'h25', e: '🎯', name: 'Huecos 25 %', desc: 'Llena los huecos con el banco de palabras', c1: '#16b364', c2: '#14b8a6', lives: 3, frac: 0.25 },
+    { k: 'h50', e: '🔥', name: 'Huecos 50 %', desc: 'La mitad oculta, y el banco trae trampas', c1: '#06b6d4', c2: '#3b6cf6', lives: 3, frac: 0.5 },
+    { k: 'l60', e: '⚡', name: 'Primera letra', desc: 'Teclea la inicial de cada palabra oculta', c1: '#ec4899', c2: '#f43f5e', lives: 3, frac: 0.6 },
+    { k: 'jefe', e: '👑', name: 'Jefe final', desc: 'Todo oculto: el guion completo, letra por letra', c1: '#f59e0b', c2: '#dc2626', lives: 5, frac: 1 },
+  ];
+  const g2lv = n => st.g2.lv[n] || (st.g2.lv[n] = { done: 0, stars: [] });
+  const g2next = () => (S.find(s => g2lv(s.n).done < STG.length) || S[0]).n;
+  const grad = s => `linear-gradient(135deg,${s.c1},${s.c2})`;
+  const hearts2 = (l, m) => Array.from({ length: m }, (_, i) => `<span class="heart ${i < l ? '' : 'lost'}">${i < l ? '❤️' : '🤍'}</span>`).join('');
+  const starsFor = (lives, max) => max === 0 ? 3 : lives >= max ? 3 : lives >= Math.ceil(max / 2) ? 2 : 1;
+  const wordsOf = sl => plain(sl.text).split(/\s+/).filter(Boolean).map(raw => { const [pre, core, post] = splitW(raw); return { raw, pre, core, post, n: norm(core) }; });
+  const TILE_COLORS = ['#4f8cff', '#9b5cff', '#ff5ca8', '#ff7a3d', '#16b364', '#06b6d4', '#f59e0b', '#ec4899'];
+
+  /* ---------- MAPA ---------- */
+  function g2Map() {
+    const nx = g2next(); const doneLv = S.filter(s => g2lv(s.n).done >= STG.length).length;
+    const totStars = S.reduce((a, s) => a + g2lv(s.n).stars.reduce((x, y) => x + (y || 0), 0), 0);
+    app.innerHTML = `
+    <div class="g2hero">
+      <div class="g2hero-t"><h1>Domina tu guion</h1>
+        <p>Cada diapositiva es un nivel con 7 retos que suben de dificultad: lees, ordenas, armas frases, llenas huecos y al final dices el guion completo letra por letra. ¡Cuida tus vidas!</p>
+        <div class="row" style="gap:10px"><a class="g2btn big" href="#/nivel/${nx}">▶ ${doneLv || g2lv(nx).done ? 'Continuar' : 'Empezar'} · nivel ${nx}</a><a class="g2btn ghost" href="#/relampago">⚡ Relámpago</a><button class="g2btn ghost" id="snd">${st.sound ? '🔊' : '🔇'}</button></div></div>
+      <div class="g2stats"><div><b>${doneLv}</b><span>niveles</span></div><div><b>${totStars}</b><span>⭐</span></div><div><b>${st.g2.xp}</b><span>XP</span></div></div>
+    </div>
+    <div class="g2map">${S.map(s => { const L = g2lv(s.n); const p = L.done / STG.length; const hue = (s.n * 37) % 360;
+      return `<a class="g2node ${L.done >= STG.length ? 'done' : ''} ${s.n === nx ? 'next' : ''}" href="#/nivel/${s.n}" style="--hue:${hue}">
+        <span class="g2ring" style="background:conic-gradient(hsl(${hue} 85% 55%) ${p * 360}deg, rgba(0,0,0,.08) 0)"><span class="g2num">${L.done >= STG.length ? '✓' : s.n}</span></span>
+        <span class="g2nt">${esc(trunc(s.title, 6))}</span><span class="g2np">${L.done}/${STG.length} retos</span></a>`; }).join('')}</div>
+    <p class="small muted" style="text-align:center">Los métodos anteriores siguen en <a href="#/herramientas">Herramientas</a>.</p>`;
+    document.getElementById('snd').onclick = () => { st.sound = !st.sound; save(); g2Map(); };
+  }
+
+  /* ---------- NIVEL (hub de retos) ---------- */
+  function g2Level(n, autoStage) {
+    const sl = S[n - 1]; const L = g2lv(n);
+    if (autoStage !== undefined) return g2Stage(n, autoStage);
+    window.scrollTo(0, 0);
+    const cur = Math.min(L.done, STG.length - 1);
+    app.innerHTML = `<div class="g2top" style="background:${grad(STG[cur])}"><a class="g2btn ghost sm" href="#/">✕ Mapa</a><b>Nivel ${n}</b><span class="g2tt">${esc(sl.title)}</span><span class="spacer"></span><span>${L.done}/${STG.length}</span></div>
+    <div class="g2lay"><div class="g2slide">${slideImg(n)}<div class="idea" style="margin-top:10px"><b>Idea clave</b> — ${esc(sl.idea)}</div></div>
+    <div><div class="g2stages">${STG.map((g, i) => { const lock = i > L.done; const st3 = L.stars[i] || 0;
+      return `<button class="g2stage ${lock ? 'lock' : ''} ${i === L.done ? 'cur' : ''}" data-s="${i}" ${lock ? 'disabled' : ''} style="background:${lock ? '' : grad(g)}">
+        <span class="g2se">${lock ? '🔒' : g.e}</span><span class="g2sn"><b>${i + 1}. ${g.name}</b><small>${g.desc}</small></span><span class="g2ss">${'★'.repeat(st3)}<span>${'★'.repeat(3 - st3)}</span></span></button>`; }).join('')}</div>
+      <div class="row" style="margin-top:14px;gap:10px">${L.done < STG.length ? `<button class="g2btn big" id="go" style="background:${grad(STG[cur])}">▶ Reto ${cur + 1}: ${STG[cur].name}</button>` : `<span class="pill ok">¡Nivel dominado!</span>${n < N ? `<a class="g2btn big" href="#/nivel/${n + 1}">Nivel ${n + 1} →</a>` : ''}`}</div></div></div>`;
+    app.querySelectorAll('.g2stage:not([disabled])').forEach(b => b.onclick = () => g2Stage(n, +b.dataset.s));
+    const go = document.getElementById('go'); if (go) go.onclick = () => g2Stage(n, cur);
+    cleanup = onKey(e => { if (e.key === 'Enter' && go) { e.preventDefault(); go.click(); } });
+  }
+
+  /* ---------- RETO ---------- */
+  function g2Stage(n, si) {
+    if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
+    window.scrollTo(0, 0);
+    const sl = S[n - 1]; const G = STG[si]; const W = wordsOf(sl); const P = partsOf(sl);
+    let lives = G.lives, combo = 0, xp = 0, t0 = Date.now(), timer = null, over = false;
+    const offs = [];
+    const frame = (inner, sub) => {
+      app.innerHTML = `<div class="g2top" style="background:${grad(G)}">
+        <button class="g2btn ghost sm" id="back">← Nivel ${n}</button><span class="g2emoji">${G.e}</span><b>${G.name}</b><span class="g2tt">${esc(sub || G.desc)}</span><span class="spacer"></span>
+        <span class="g2combo" id="cmb">${combo >= 3 ? '🔥×' + combo : ''}</span><span class="g2time" id="tm">0:00</span>${G.lives ? `<span class="ghearts" id="hr">${hearts2(lives, G.lives)}</span>` : ''}</div>
+        <div class="g2path">${STG.map((g, i) => `<i class="${i < si ? 'ok' : i === si ? 'cur' : ''}" style="${i <= si ? 'background:' + grad(g) : ''}">${g.e}</i>`).join('')}</div>
+        <div class="g2lay"><div class="g2slide">${slideImg(n)}</div><div class="g2main" id="gm">${inner}</div></div>`;
+      document.getElementById('back').onclick = () => { stop(); g2Level(n); };
+    };
+    const tickTime = () => { const el = document.getElementById('tm'); if (el) el.textContent = fmt((Date.now() - t0) / 1000); };
+    const stop = () => { clearInterval(timer); offs.forEach(f => f()); offs.length = 0; speechSynthesis.cancel(); };
+    cleanup = stop;
+    const good = (pts) => { combo++; const g = (pts || 5) * (1 + Math.floor(combo / 4)); xp += g; beep(true); const c = document.getElementById('cmb'); if (c) { c.textContent = combo >= 3 ? '🔥×' + combo : ''; c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop'); } return g; };
+    const bad = () => {
+      combo = 0; lives--; beep(false); const c = document.getElementById('cmb'); if (c) c.textContent = '';
+      const h = document.getElementById('hr'); if (h) { h.innerHTML = hearts2(lives, G.lives); h.classList.remove('shake'); void h.offsetWidth; h.classList.add('shake'); }
+      const gm = document.getElementById('gm'); if (gm) { gm.classList.remove('flashbad'); void gm.offsetWidth; gm.classList.add('flashbad'); }
+      if (lives <= 0) { over = true; setTimeout(fail, 650); }
+    };
+    const win = () => {
+      over = true; stop(); const secs = Math.round((Date.now() - t0) / 1000); const k = starsFor(lives, G.lives);
+      const L = g2lv(n); L.stars[si] = Math.max(L.stars[si] || 0, k); L.done = Math.max(L.done, si + 1);
+      const bonus = 20 + 10 * Math.max(0, lives); st.g2.xp += xp + bonus; logActivity();
+      if (si === STG.length - 1) { rate('s:' + n, k >= 2 ? 2 : 1); st.studied[n] = true; }
+      save(); confetti(); beep(true); setTimeout(() => beep(true), 160);
+      const last = si === STG.length - 1;
+      app.querySelector('#gm').innerHTML = `<div class="g2end" style="background:${grad(G)}"><div class="g2big">${last ? '🏆' : G.e}</div>
+        <h2>${last ? `¡Nivel ${n} dominado!` : '¡Reto superado!'}</h2><div class="g2bigstars">${'★'.repeat(k)}<span>${'★'.repeat(3 - k)}</span></div>
+        <p>+${xp + bonus} XP · ${fmt(secs)}${G.lives ? ` · ${lives} vida${lives === 1 ? '' : 's'} restante${lives === 1 ? '' : 's'}` : ''}</p>
+        ${last ? '<p class="small">Ahora di la diapositiva completa en voz alta, mirando solo la imagen.</p>' : ''}
+        <div class="row" style="justify-content:center;gap:10px">
+          ${last ? (n < N ? `<a class="g2btn big white" href="#/nivel/${n + 1}">Nivel ${n + 1} →</a>` : `<a class="g2btn big white" href="#/">Mapa</a>`) : `<button class="g2btn big white" id="nx">Siguiente: ${STG[si + 1].e} ${STG[si + 1].name} →</button>`}
+          <button class="g2btn ghost" id="rp">↺ Repetir</button></div></div>`;
+      const nx = document.getElementById('nx'); if (nx) { nx.onclick = () => g2Stage(n, si + 1); nx.focus(); }
+      document.getElementById('rp').onclick = () => g2Stage(n, si);
+      cleanup = onKey(e => { if (e.key === 'Enter') { e.preventDefault(); if (nx) nx.click(); else location.hash = n < N ? '#/nivel/' + (n + 1) : '#/'; } });
+    };
+    const fail = () => {
+      stop();
+      app.querySelector('#gm').innerHTML = `<div class="g2end" style="background:linear-gradient(135deg,#475569,#1e293b)"><div class="g2big">💥</div><h2>¡Sin vidas!</h2>
+        <p>Así se aprende: cada error te enseñó dónde estaba el hueco. Los huecos cambian en cada intento.</p>
+        <div class="row" style="justify-content:center;gap:10px"><button class="g2btn big white" id="rt">↺ Reintentar</button>${si > 0 ? '<button class="g2btn ghost" id="rd">👀 Releer primero</button>' : ''}</div></div>`;
+      document.getElementById('rt').onclick = () => g2Stage(n, si); document.getElementById('rt').focus();
+      const rd = document.getElementById('rd'); if (rd) rd.onclick = () => g2Stage(n, 0);
+      cleanup = onKey(e => { if (e.key === 'Enter') { e.preventDefault(); g2Stage(n, si); } });
+    };
+    const startTimer = () => { t0 = Date.now(); timer = setInterval(tickTime, 500); };
+    const scrollAct = () => { const tx = document.getElementById('tx'); const a = tx && tx.querySelector('.g2blank.act'); if (!a) return; tx.scrollTo({ top: Math.max(0, a.offsetTop - tx.clientHeight / 3), behavior: 'smooth' }); };
+
+    /* --- 1 · Explora: frase por frase --- */
+    if (G.k === 'leer') {
+      let i = 0;
+      const draw = () => {
+        frame(`<div class="g2card"><div class="g2read">${P.map((p, j) => `<p class="${j < i ? 'past' : j === i ? 'now' : 'fut'}">${j <= i ? esc(p) : ''}</p>`).join('')}</div>
+          <div class="g2prog"><i style="width:${(i + 1) / P.length * 100}%;background:${grad(G)}"></i></div>
+          <div class="row" style="margin-top:12px;gap:10px"><button class="g2btn ghost dark" id="say">🔊 Escuchar frase</button><span class="spacer"></span><span class="small muted">Frase ${i + 1} de ${P.length}</span>
+          <button class="g2btn big" id="nx" style="background:${grad(G)}">${i < P.length - 1 ? 'Siguiente ▶' : '¡Listo! ▶'}</button></div>
+          <p class="small muted" style="margin-bottom:0">Léela <b>en voz alta</b> mirando la diapositiva. <span class="kbd">Espacio</span> avanza.</p></div>`, `Frase ${i + 1} de ${P.length}`);
+        const rd = app.querySelector('.g2read'), now = rd && rd.querySelector('.now'); if (now) rd.scrollTop = Math.max(0, now.offsetTop - rd.clientHeight / 3);
+        document.getElementById('nx').onclick = adv; document.getElementById('say').onclick = () => { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(P[i]); u.lang = 'es-MX'; const v = pickVoice(); if (v) u.voice = v; speechSynthesis.speak(u); };
+        tickTime();
+      };
+      const adv = () => { if (over) return; good(2); i++; if (i >= P.length) win(); else draw(); };
+      offs.push(onKey(e => { if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') { e.preventDefault(); adv(); } }));
+      startTimer(); draw(); return;
+    }
+
+    /* --- 2 · Ordena las frases --- */
+    if (G.k === 'orden') {
+      const seq = P.slice(0, 8); const sh = shuffle(seq.map((_, i) => i)); let pos = 0;
+      frame(`<div class="g2card"><p class="g2q">Toca las frases <b>en el orden</b> en que las dices.</p>
+        <div class="g2built" id="built"></div><div class="g2cards" id="cards">${sh.map((i, k) => `<button class="g2sent" data-i="${i}" style="--c:${TILE_COLORS[k % TILE_COLORS.length]}">${esc(trunc(seq[i], 13))}</button>`).join('')}</div></div>`);
+      app.querySelectorAll('.g2sent').forEach(b => b.onclick = () => {
+        if (over) return; const i = +b.dataset.i;
+        if (i === pos) { good(8); b.remove(); document.getElementById('built').insertAdjacentHTML('beforeend', `<div class="g2ok" style="--c:${b.style.getPropertyValue('--c')}"><b>${pos + 1}</b> ${esc(seq[i])}</div>`); pos++; if (pos === seq.length) setTimeout(win, 400); }
+        else { b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); bad(); }
+      });
+      startTimer(); return;
+    }
+
+    /* --- 3 · Arma la frase --- */
+    if (G.k === 'arma') {
+      const pool = P.map((p, i) => ({ p, i, w: p.split(/\s+/).length })); const pick = shuffle(pool.filter(x => x.w >= 5)).slice(0, 3).sort((a, b) => a.i - b.i);
+      const list = pick.length ? pick : pool.slice(0, 2); let k = 0;
+      const drawS = () => {
+        const words = list[k].p.split(/\s+/); const fixed = words.length > 13 ? words.length - 9 : 0; const rest = words.slice(fixed);
+        const tiles = shuffle(rest.map((w, i) => ({ w, i }))); let pos = 0;
+        frame(`<div class="g2card"><p class="g2q">Frase ${k + 1} de ${list.length}: toca las palabras en orden.</p>
+          <div class="g2line" id="line">${fixed ? `<span class="g2fixed">${esc(words.slice(0, fixed).join(' '))}</span> ` : ''}<span class="g2caret">▍</span></div>
+          <div class="g2tiles">${tiles.map((t, j) => `<button class="g2tile" data-i="${t.i}" style="--c:${TILE_COLORS[j % TILE_COLORS.length]}">${esc(t.w)}</button>`).join('')}</div></div>`, `Frase ${k + 1} de ${list.length}`);
+        app.querySelectorAll('.g2tile').forEach(b => b.onclick = () => {
+          if (over) return; const i = +b.dataset.i;
+          if (norm(rest[i]) === norm(rest[pos]) || i === pos) { good(4); b.disabled = true; b.classList.add('used'); app.querySelector('.g2caret').insertAdjacentHTML('beforebegin', `<span class="g2w">${esc(rest[pos])}</span> `); pos++;
+            if (pos === rest.length) { k++; setTimeout(() => { if (over) return; if (k >= list.length) win(); else drawS(); }, 550); } }
+          else { b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); bad(); }
+        });
+        tickTime();
+      };
+      startTimer(); drawS(); return;
+    }
+
+    /* --- 4/5 · Huecos con banco de palabras --- */
+    if (G.k === 'h25' || G.k === 'h50') {
+      const cand = W.map((w, i) => w.n.length >= 3 ? i : -1).filter(i => i >= 0);
+      const hid = new Set(shuffle(cand).slice(0, Math.max(4, Math.round(W.length * G.frac))));
+      const order = [...hid].sort((a, b) => a - b); let pos = 0;
+      const AHEAD = 6, TRAPS = G.k === 'h50' ? 3 : 1;
+      let tiles = [];
+      const refill = () => {
+        const need = order.slice(pos, pos + AHEAD).map(i => W[i].core);
+        const have = tiles.filter(t => !t.used).map(t => norm(t.w));
+        const add = need.filter(w => { const k = have.indexOf(norm(w)); if (k >= 0) { have.splice(k, 1); return false; } return true; });
+        const traps = tiles.filter(t => !t.used && t.trap).length;
+        const ex = []; for (let t = traps; t < TRAPS && pos + t < order.length; t++) { const d = distractors(W[order[Math.min(order.length - 1, pos + t)]].core, 1)[0]; const all = tiles.filter(x => !x.used).map(x => norm(x.w)).concat(ex.map(norm), need.map(norm)); if (d && !all.includes(norm(d))) ex.push(d); }
+        tiles = tiles.filter(t => !t.used).concat(shuffle(add.map(w => ({ w, trap: false })).concat(ex.map(w => ({ w, trap: true })))));
+        // si la palabra del hueco activo no está, agrégala
+        if (pos < order.length && !tiles.some(t => norm(t.w) === W[order[pos]].n)) tiles.push({ w: W[order[pos]].core, trap: false });
+        tiles = shuffle(tiles); drawBank();
+      };
+      const drawBank = () => {
+        const bk = document.getElementById('bk'); if (!bk) return;
+        bk.innerHTML = tiles.map((t, j) => `<button class="g2tile" data-j="${j}" style="--c:${TILE_COLORS[(j + pos) % TILE_COLORS.length]}">${esc(t.w)}</button>`).join('');
+        bk.querySelectorAll('.g2tile').forEach(b => b.onclick = () => pickTile(+b.dataset.j, b));
+      };
+      const textHTML = () => W.map((w, i) => !hid.has(i) ? esc(w.raw) : (() => { const k = order.indexOf(i); const st2 = k < pos ? 'fill' : k === pos ? 'act' : '';
+        return esc(w.pre) + `<span class="g2blank ${st2}"${window.__guionDebug && k === pos ? ` data-w="${esc(w.core)}"` : ''} style="min-width:${Math.max(2, w.core.length * .62)}em">${k < pos ? esc(w.core) : ''}</span>` + esc(w.post); })()).join(' ');
+      frame(`<div class="g2card"><p class="g2q">Toca la palabra que va en el hueco que parpadea. <span class="small muted" id="cnt">0 / ${order.length}</span></p>
+        <div class="g2text" id="tx">${textHTML()}</div><div class="g2prog"><i id="pg" style="width:0;background:${grad(G)}"></i></div>
+        <div class="g2tiles bank" id="bk"></div></div>`);
+      const scroll = () => scrollAct();
+      const pickTile = (j, b) => {
+        if (over) return; const want = W[order[pos]]; const t = tiles[j];
+        if (norm(t.w) === want.n) { good(5); t.used = true; pos++; document.getElementById('tx').innerHTML = textHTML(); document.getElementById('pg').style.width = pos / order.length * 100 + '%'; document.getElementById('cnt').textContent = pos + ' / ' + order.length; scroll(); if (pos >= order.length) { setTimeout(win, 450); drawBank(); } else refill(); }
+        else { b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); bad(); }
+      };
+      refill();
+      startTimer(); scroll(); return;
+    }
+
+    /* --- 6/7 · Primera letra --- */
+    {
+      const cand = W.map((w, i) => w.n ? i : -1).filter(i => i >= 0);
+      const hid = new Set(G.frac >= 1 ? cand : shuffle(cand).slice(0, Math.round(cand.length * G.frac)));
+      const order = [...hid].sort((a, b) => a - b); let pos = 0; const missed = new Set();
+      const textHTML = () => W.map((w, i) => !hid.has(i) ? esc(w.raw) : (() => { const k = order.indexOf(i); const cls = k < pos ? (missed.has(i) ? 'miss' : 'fill') : k === pos ? 'act' : '';
+        return esc(w.pre) + `<span class="g2blank ${cls}"${window.__guionDebug && k === pos ? ` data-w="${esc(w.core)}"` : ''} style="min-width:${Math.max(1.4, w.core.length * .58)}em">${k < pos ? esc(w.core) : ''}</span>` + esc(w.post); })()).join(' ');
+      frame(`<div class="g2card"><p class="g2q">Di la palabra en tu mente y <b>teclea su primera letra</b>. Si aciertas, aparece completa.</p>
+        <div class="g2text" id="tx">${textHTML()}</div><div class="g2prog"><i id="pg" style="width:0;background:${grad(G)}"></i></div>
+        <div class="row" style="margin-top:12px;gap:10px"><input id="lk" class="g2key" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="⌨️ Teclea aquí la inicial" aria-label="Primera letra">
+        <span class="small muted" id="cnt">0 / ${order.length}</span></div>
+        <p class="small muted" style="margin-bottom:0">Los números se teclean con su primer dígito. Los acentos no importan. Si fallas, la palabra se muestra en naranja y pierdes una vida.</p></div>`);
+      const inp = document.getElementById('lk'); setTimeout(() => inp.focus(), 50);
+      app.querySelector('.g2card').addEventListener('click', () => inp.focus());
+      const scroll = scrollAct;
+      const press = ch => {
+        if (over || pos >= order.length) return; const c = norm(ch); if (!c) return; const w = W[order[pos]];
+        if (c[0] === w.n[0]) good(3); else { missed.add(order[pos]); bad(); }
+        pos++; document.getElementById('tx').innerHTML = textHTML(); document.getElementById('pg').style.width = pos / order.length * 100 + '%'; document.getElementById('cnt').textContent = pos + ' / ' + order.length; scroll();
+        if (pos >= order.length && !over) setTimeout(win, 450);
+      };
+      inp.addEventListener('input', () => { const v = inp.value; inp.value = ''; for (const ch of v) press(ch); });
+      startTimer(); scroll();
+    }
   }
 
   window.__guionTest = { levelQuestions, randomQuestion };
